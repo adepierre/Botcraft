@@ -698,6 +698,12 @@ if(BOTCRAFT_ENCRYPTION)
     if(WIN32)
         target_link_libraries(botcraft PRIVATE crypt32)
     endif()
+    if(APPLE)
+        target_link_libraries(botcraft PRIVATE
+            "-framework Security"
+            "-framework CoreFoundation"
+        )
+    endif()
 endif(BOTCRAFT_ENCRYPTION)
 
 if(WIN32 AND MINGW)
