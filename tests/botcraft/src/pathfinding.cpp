@@ -172,3 +172,18 @@ TEST_CASE("drop on block")
         CHECK(FindPath(BuildWorld(blocks), Position(0, 5, 2), Position(1, 2, 2), 0, 0, 0, true, true).back().first != Position(1, 2, 2));
     }
 }
+
+TEST_CASE("dist_tolerance")
+{
+    std::map<Position, const Blockstate*> blocks;
+    Fill(blocks, Position(0, 0, 0), Position(10, 0, 0), FindBlock("stone"));
+
+    const auto path = FindPath(
+        BuildWorld(blocks),
+        Position(0, 1, 0), Position(10, 1, 0),
+        3, 0, 0, false, true
+    );
+
+    CHECK(path.back().first == Position(7, 1, 0));
+    CHECK(path.size() == 7);
+}

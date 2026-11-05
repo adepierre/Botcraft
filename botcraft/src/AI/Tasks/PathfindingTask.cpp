@@ -10,6 +10,8 @@
 #include "botcraft/Utilities/MiscUtilities.hpp"
 #include "botcraft/Utilities/SleepUtilities.hpp"
 
+#include <optional>
+
 namespace Botcraft
 {
     class PathfindingBlockstate
@@ -111,11 +113,6 @@ namespace Botcraft
             {
                 return score > rhs.score;
             }
-
-            static float Heuristic(const Position& a, const Position& b)
-            {
-                return static_cast<float>(std::abs(a.x - b.x) + std::abs(a.y - b.y) + std::abs(a.z - b.z));
-            }
         };
 
         constexpr int budget_visit = 15000;
@@ -125,12 +122,18 @@ namespace Botcraft
         std::unordered_map<std::pair<Position, float>, std::pair<Position, float>, PosFloatPairHash> came_from;
         std::unordered_map<std::pair<Position, float>, float, PosFloatPairHash> cost;
 
+        // Lower bound of the remaining cost
+        auto heuristic = [&](const Position& p) {
+            const int d = std::abs(p.x - end.x) + std::abs(p.y - end.y) + std::abs(p.z - end.z);
+            return static_cast<float>(std::max(0, d - dist_tolerance));
+        };
+
         auto add_node_if_better = [&](const std::pair<Position, float>& new_pos, float new_cost, const PathNode& from) {
             auto it = cost.find(new_pos);
             if (it == cost.end() || new_cost < it->second)
             {
                 cost[new_pos] = new_cost;
-                nodes_to_explore.emplace(PathNode(new_pos, new_cost + PathNode::Heuristic(new_pos.first, end)));
+                nodes_to_explore.emplace(PathNode(new_pos, new_cost + heuristic(new_pos.first)));
                 came_from[new_pos] = from.pos;
             }
         };
@@ -140,42 +143,33 @@ namespace Botcraft
         came_from[nodes_to_explore.top().pos] = nodes_to_explore.top().pos;
         cost[nodes_to_explore.top().pos] = 0.0f;
 
+        auto is_suitable = [&](const Position& p) {
+            const int d_xz = std::abs(p.x - end.x) + std::abs(p.z - end.z);
+            const int d = d_xz + std::abs(p.y - end.y);
+            return d <= dist_tolerance && d >= min_end_dist && d_xz >= min_end_dist_xz;
+        };
+
+        std::optional<std::pair<Position, float>> found;
         int count_visit = 0;
-        // We found one location matching all the criterion, but
-        // continue the search to see if we can find a better one
-        bool suitable_location_found = false;
-        // We found a path to the desired goal
-        bool end_reached = false;
-
-        bool end_is_inside_solid = false;
-        block = world->GetBlock(end);
-        end_is_inside_solid = block != nullptr && block->IsSolid();
-
         while (!nodes_to_explore.empty())
         {
-            count_visit++;
             PathNode current_node = nodes_to_explore.top();
             nodes_to_explore.pop();
 
-            // If this node is already present with a better score
+            // A cheaper way to this node has already been found
+            if (cost[current_node.pos] + heuristic(current_node.pos.first) < current_node.score)
             {
-                const float h = PathNode::Heuristic(current_node.pos.first, end);
-                if (cost[current_node.pos] + h < current_node.score)
-                {
-                    continue;
-                }
+                continue;
             }
 
-            end_reached |= current_node.pos.first == end;
-            suitable_location_found |=
-                std::abs(end.x - current_node.pos.first.x) + std::abs(end.y - current_node.pos.first.y) + std::abs(end.z - current_node.pos.first.z) <= dist_tolerance &&
-                std::abs(end.x - current_node.pos.first.x) + std::abs(end.y - current_node.pos.first.y) + std::abs(end.z - current_node.pos.first.z) >= min_end_dist &&
-                std::abs(end.x - current_node.pos.first.x) + std::abs(end.z - current_node.pos.first.z) >= min_end_dist_xz;
+            if (is_suitable(current_node.pos.first))
+            {
+                found = current_node.pos;
+                break;
+            }
 
-            if (// If we exceeded the search budget
-                count_visit > budget_visit ||
-                // Or if we found a suitable location in the process and already reached the goal/can't reach it anyway
-                (suitable_location_found && (end_reached || end_is_inside_solid)))
+            // If we exceeded the search budget
+            if (++count_visit > budget_visit)
             {
                 break;
             }
@@ -762,48 +756,24 @@ namespace Botcraft
             } // neighbour loop
         }
 
-        auto it_end_path = came_from.begin();
-
-        // We search for the node respecting
-        // the criteria AND the closest to
-        // start as it should often lead
-        // to a shorter path. In case of a tie,
-        // take the one the closest to the end
-        int best_dist = std::numeric_limits<int>::max();
-        int best_dist_start = std::numeric_limits<int>::max();
-        for (auto it = came_from.begin(); it != came_from.end(); ++it)
+        // If search found a node we know it'll be the cheapest one
+        auto it_end_path = found.has_value() ? came_from.find(found.value()) : came_from.begin();
+        // Otherwise, take the closest one to the goal, cheapest cost on ties
+        if (!found.has_value())
         {
-            const Position diff = it->first.first - end;
-            const int d_xz = std::abs(diff.x) + std::abs(diff.z);
-            const int d = d_xz + std::abs(diff.y);
-            const Position diff_start = it->first.first - start;
-            const int d_start = std::abs(diff_start.x) + std::abs(diff_start.y) + std::abs(diff_start.z);
-            if (d <= dist_tolerance && d >= min_end_dist && d_xz >= min_end_dist_xz &&
-                (d_start < best_dist_start || (d_start == best_dist_start && d < best_dist))
-                )
-            {
-                best_dist = d;
-                best_dist_start = d_start;
-                it_end_path = it;
-            }
-        }
-
-        // There were no node respecting the criteria in the search,
-        // this might mean we reached search limit
-        // Take closest node to the goal in this case
-        if (best_dist == std::numeric_limits<int>::max())
-        {
+            int best_dist = std::numeric_limits<int>::max();
             for (auto it = came_from.begin(); it != came_from.end(); ++it)
             {
                 const Position diff = it->first.first - end;
                 const int d_xz = std::abs(diff.x) + std::abs(diff.z);
                 const int d = d_xz + std::abs(diff.y);
-                const Position diff_start = it->first.first - start;
-                const int d_start = std::abs(diff_start.x) + std::abs(diff_start.y) + std::abs(diff_start.z);
-                if (d >= min_end_dist && d_xz >= min_end_dist_xz && (d < best_dist || d == best_dist && d_start < best_dist_start))
+                if (
+                    d >= min_end_dist &&
+                    d_xz >= min_end_dist_xz &&
+                    (d < best_dist || (d == best_dist && cost[it->first] < cost[it_end_path->first]))
+                )
                 {
                     best_dist = d;
-                    best_dist_start = d_start;
                     it_end_path = it;
                 }
             }
