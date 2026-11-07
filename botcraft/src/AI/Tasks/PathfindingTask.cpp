@@ -11,6 +11,7 @@
 #include "botcraft/Utilities/SleepUtilities.hpp"
 
 #include <optional>
+#include <unordered_map>
 
 namespace Botcraft
 {
@@ -80,6 +81,30 @@ namespace Botcraft
         float height = 0.0f;
     };
 
+    class BlockCache
+    {
+    public:
+        BlockCache(const World& world, const bool take_damage) : world(world), take_damage(take_damage)
+        {
+
+        }
+
+        const PathfindingBlockstate& Get(const Position& pos)
+        {
+            auto it = cache.find(pos);
+            if (it == cache.end())
+            {
+                it = cache.emplace(pos, PathfindingBlockstate(world.GetBlock(pos), pos, take_damage)).first;
+            }
+            return it->second;
+        }
+
+    private:
+        const World& world;
+        const bool take_damage;
+        std::unordered_map<Position, PathfindingBlockstate> cache;
+    };
+
     struct PosFloatPairHash
     {
     public:
@@ -138,8 +163,9 @@ namespace Botcraft
             }
         };
 
-        const Blockstate* block = world->GetBlock(start);
-        nodes_to_explore.emplace(PathNode({ start, PathfindingBlockstate(block, start, take_damage).GetHeight() }, 0.0f));
+        BlockCache cache(*world, take_damage);
+
+        nodes_to_explore.emplace(PathNode({ start, cache.Get(start).GetHeight() }, 0.0f));
         came_from[nodes_to_explore.top().pos] = nodes_to_explore.top().pos;
         cost[nodes_to_explore.top().pos] = 0.0f;
 
@@ -184,42 +210,13 @@ namespace Botcraft
             // 3
             // 4
             // 5
-            Position pos = current_node.pos.first + Position(0, 2, 0);
-            block = world->GetBlock(pos);
-            vertical_surroundings[0] = PathfindingBlockstate(block, pos, take_damage);
-            pos = current_node.pos.first + Position(0, 1, 0);
-            block = world->GetBlock(pos);
-            vertical_surroundings[1] = PathfindingBlockstate(block, pos, take_damage);
-            // Current feet block
-            pos = current_node.pos.first;
-            block = world->GetBlock(pos);
-            vertical_surroundings[2] = PathfindingBlockstate(block, pos, take_damage);
+            for (int i = 0; i < 6; ++i)
+            {
+                vertical_surroundings[i] = cache.Get(current_node.pos.first + Position(0, 2 - i, 0));
+            }
             const bool can_jump =
                 vertical_surroundings[2].GetBlockstate() != nullptr &&
                 vertical_surroundings[2].GetBlockstate()->CanJumpWhenFeetInside();
-
-            // if 2 is solid or hazardous, no down pathfinding is possible,
-            // so we can skip a few checks
-            if (!vertical_surroundings[2].IsSolid() && !vertical_surroundings[2].IsHazardous())
-            {
-                // if 3 is solid or hazardous, no down pathfinding is possible,
-                // so we can skip a few checks
-                pos = current_node.pos.first + Position(0, -1, 0);
-                block = world->GetBlock(pos);
-                vertical_surroundings[3] = PathfindingBlockstate(block, pos, take_damage);
-
-                // If we can move down, we need 4 and 5
-                if (!vertical_surroundings[3].IsSolid() && !vertical_surroundings[3].IsHazardous())
-                {
-                    pos = current_node.pos.first + Position(0, -2, 0);
-                    block = world->GetBlock(pos);
-                    vertical_surroundings[4] = PathfindingBlockstate(block, pos, take_damage);
-                    pos = current_node.pos.first + Position(0, -3, 0);
-                    block = world->GetBlock(pos);
-                    vertical_surroundings[5] = PathfindingBlockstate(block, pos, take_damage);
-                }
-            }
-
 
             // Check all vertical cases that would allow the bot to pass
             // -
@@ -255,7 +252,7 @@ namespace Botcraft
                 && !vertical_surroundings[0].IsHazardous()
                 && (vertical_surroundings[2].IsSolid() || // we stand on top of 2
                     vertical_surroundings[3].IsSolid()) // if not, it means we stand on 3. Height difference check is not necessary, as the feet are in 2, we know 3 is at least 1 tall
-                )
+            )
             {
                 const float new_cost = cost[current_node.pos] + 1.5f;
                 const std::pair<Position, float> new_pos = {
@@ -342,19 +339,17 @@ namespace Botcraft
                 vertical_surroundings[3].IsClimbable()
                 && vertical_surroundings[4].IsEmpty()
                 && vertical_surroundings[5].IsEmpty()
-                )
+            )
             {
                 for (int y = -4; current_node.pos.first.y + y >= world->GetMinY(); --y)
                 {
-                    pos = current_node.pos.first + Position(0, y, 0);
-                    block = world->GetBlock(pos);
+                    const PathfindingBlockstate& landing_block = cache.Get(current_node.pos.first + Position(0, y, 0));
 
-                    if (block != nullptr && ((block->IsSolid() && !block->IsClimbable()) || (take_damage && block->IsHazardous())))
+                    if (landing_block.GetBlockstate() != nullptr && ((landing_block.IsSolid() && !landing_block.IsClimbable()) || (take_damage && landing_block.IsHazardous())))
                     {
                         break;
                     }
 
-                    const PathfindingBlockstate landing_block(block, pos, take_damage);
                     if (landing_block.IsClimbable())
                     {
                         const float new_cost = cost[current_node.pos] + std::abs(y);
@@ -387,60 +382,10 @@ namespace Botcraft
                 // v3   3   9 --> ?  ?  ?
                 // v4   4  10 --> ?  ?  ?
                 // v5   5  11 --> ?  ?  ?
-
-                // if 1 is solid and tall, no horizontal pathfinding is possible,
-                // so we can skip a lot of checks
-                pos = next_location + Position(0, 2, 0);
-                block = world->GetBlock(pos);
-                horizontal_surroundings[0] = PathfindingBlockstate(block, pos, take_damage);
-                pos = next_location + Position(0, 1, 0);
-                block = world->GetBlock(pos);
-                horizontal_surroundings[1] = PathfindingBlockstate(block, pos, take_damage);
-                const bool horizontal_movement =
-                    (!horizontal_surroundings[1].IsSolid() || // 1 is not solid
-                        (horizontal_surroundings[1].GetHeight() - current_node.pos.second < 1.25f && // or 1 is solid and small
-                            !horizontal_surroundings[0].IsSolid() && !horizontal_surroundings[0].IsHazardous())  // and 0 does not prevent standing
-                    ) && !horizontal_surroundings[1].IsHazardous();
-
-                // If we can move horizontally, get the full column
-                if (horizontal_movement)
+                for (int i = 0; i < 6; ++i)
                 {
-                    pos = next_location;
-                    block = world->GetBlock(pos);
-                    horizontal_surroundings[2] = PathfindingBlockstate(block, pos, take_damage);
-                    pos = next_location + Position(0, -1, 0);
-                    block = world->GetBlock(pos);
-                    horizontal_surroundings[3] = PathfindingBlockstate(block, pos, take_damage);
-                    pos = next_location + Position(0, -2, 0);
-                    block = world->GetBlock(pos);
-                    horizontal_surroundings[4] = PathfindingBlockstate(block, pos, take_damage);
-                    pos = next_location + Position(0, -3, 0);
-                    block = world->GetBlock(pos);
-                    horizontal_surroundings[5] = PathfindingBlockstate(block, pos, take_damage);
-                }
-
-                // We can't make large jumps if our feet are in an incompatible block
-                // If we can jump, then we need the third column
-                if (allow_jump && can_jump)
-                {
-                    pos = next_next_location + Position(0, 2, 0);
-                    block = world->GetBlock(pos);
-                    horizontal_surroundings[6] = PathfindingBlockstate(block, pos, take_damage);
-                    pos = next_next_location + Position(0, 1, 0);
-                    block = world->GetBlock(pos);
-                    horizontal_surroundings[7] = PathfindingBlockstate(block, pos, take_damage);
-                    pos = next_next_location;
-                    block = world->GetBlock(pos);
-                    horizontal_surroundings[8] = PathfindingBlockstate(block, pos, take_damage);
-                    pos = next_next_location + Position(0, -1, 0);
-                    block = world->GetBlock(pos);
-                    horizontal_surroundings[9] = PathfindingBlockstate(block, pos, take_damage);
-                    pos = next_next_location + Position(0, -2, 0);
-                    block = world->GetBlock(pos);
-                    horizontal_surroundings[10] = PathfindingBlockstate(block, pos, take_damage);
-                    pos = next_next_location + Position(0, -3, 0);
-                    block = world->GetBlock(pos);
-                    horizontal_surroundings[11] = PathfindingBlockstate(block, pos, take_damage);
+                    horizontal_surroundings[i] = cache.Get(next_location + Position(0, 2 - i, 0));
+                    horizontal_surroundings[i + 6] = cache.Get(next_next_location + Position(0, 2 - i, 0));
                 }
 
                 // Now that we know the surroundings, we can check all
@@ -592,19 +537,17 @@ namespace Botcraft
                     && horizontal_surroundings[3].IsEmpty()
                     && horizontal_surroundings[4].IsEmpty()
                     && horizontal_surroundings[5].IsEmpty()
-                    )
+                )
                 {
                     for (int y = -4; next_location.y + y >= world->GetMinY(); --y)
                     {
-                        pos = next_location + Position(0, y, 0);
-                        block = world->GetBlock(pos);
+                        const PathfindingBlockstate& landing_block = cache.Get(next_location + Position(0, y, 0));
 
-                        if (block != nullptr && ((block->IsSolid() && !block->IsClimbable()) || (take_damage && block->IsHazardous())))
+                        if (landing_block.GetBlockstate() != nullptr && ((landing_block.IsSolid() && !landing_block.IsClimbable()) || (take_damage && landing_block.IsHazardous())))
                         {
                             break;
                         }
 
-                        const PathfindingBlockstate landing_block(block, pos, take_damage);
                         if (landing_block.IsClimbable())
                         {
                             const float new_cost = cost[current_node.pos] + std::abs(y) + 1.5f;
