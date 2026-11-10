@@ -10,119 +10,174 @@
 #include "botcraft/Utilities/MiscUtilities.hpp"
 #include "botcraft/Utilities/SleepUtilities.hpp"
 
+#include <array>
 #include <optional>
 #include <unordered_map>
 
 namespace Botcraft
 {
-    class PathfindingBlockstate
+    namespace
     {
-    public:
-        PathfindingBlockstate() = default;
-        PathfindingBlockstate(const Blockstate* block, const Position& pos, const bool take_damage) : block(block)
+        /// @brief Hold the cost to move one block in ticks
+        namespace TickCost
         {
-            height = pos.y;
-            if (block == nullptr)
-            {
-                empty = true;
-                return;
-            }
-            empty = false;
+            constexpr float walk = 1.0f / (0.1f * 0.98f / (1.0f - 0.6f * 0.91f)); // speed * input / (1 - friction)
+            // Unused for now
+            // constexpr float sprint = 1.0f / (0.13f * 0.98f / (1.0f - 0.6f * 0.91f));  // sprint speed * input / (1 - friction)
+            // constexpr float sneak = 1.0f / (0.1f * 0.3f * 0.98f / (1.0f - 0.6f * 0.91f));  // sneak speed * input / (1 - friction)
+            constexpr float ladder_up = 1.0f / ((0.2f - 0.08f) * 0.98f); // (climbing speed - gravity) * drag
+            constexpr float ladder_down = 1.0f / 0.15f; // constant down speed in climbable
+            constexpr float jump_up = 9.0f; // 9 ticks to jump and land on the next block
+            constexpr float jump_penalty = 2.0f; // constant penalty to prevent jumping when not necessary
+            constexpr float walk_off = 0.8f * walk; // 0.5 block + 0.3 player half width before starting to fall
 
-            if (take_damage && block->IsHazardous())
+            // Ticks to fall n blocks
+            float FallTicks(const int n_blocks)
             {
-                hazardous = true;
-                return;
-            }
-
-            if (block->IsFluidOrWaterlogged() && !block->IsSolid())
-            {
-                climbable = true;
-                fluid = true;
-                return;
-            }
-
-            if (block->IsClimbable())
-            {
-                climbable = true;
-                return;
-            }
-
-            if (block->IsSolid())
-            {
-                solid = true;
-                const auto& colliders = block->GetCollidersAtPos(pos);
-                for (const auto& c : colliders)
+                if (n_blocks < 0)
                 {
-                    height = std::max(static_cast<float>(c.GetMax().y), height);
+                    return 0.0f;
+                }
+
+                // One entry per fall height, vanilla is never higher than 384 blocks but fallback to terminal velocity if necessary
+                static constexpr std::array<float, 385> fall = []() {
+                    std::array<float, 385> table{};
+                    float v_y = -0.08f * 0.98f; // gravity * drag
+                    float fallen = 0.0f;
+                    int ticks = 0;
+                    for (int n = 1; n < static_cast<int>(std::size(table)); ++n)
+                    {
+                        while (fallen < static_cast<float>(n))
+                        {
+                            fallen -= v_y;
+                            v_y = (v_y - 0.08f) * 0.98f;
+                            ++ticks;
+                        }
+                        table[n] = static_cast<float>(ticks);
+                    }
+                    return table;
+                }();
+
+                if (n_blocks <= static_cast<int>(std::size(fall)) - 1)
+                {
+                    return fall[n_blocks];
+                }
+                // fallback to terminal velocity beyond the table
+                return fall.back() + static_cast<float>(n_blocks - static_cast<int>(std::size(fall)) + 1) / (0.08f * 0.98f / (1.0f - 0.98f));
+            }
+
+            float TickHeuristic(const int dx, const int dy, const int dz)
+            {
+                // Approximation of move up/falling down, not strictly correct; trading a bit of optimality for a lot of speed
+                return TickCost::walk * (std::abs(dx) + std::abs(dz)) + (dy > 0 ? TickCost::jump_up - TickCost::walk + TickCost::jump_penalty : -TickCost::FallTicks(2) / 2.0f) * dy;
+            }
+        }
+
+        class PathfindingBlockstate
+        {
+        public:
+            PathfindingBlockstate() = default;
+            PathfindingBlockstate(const Blockstate* block, const Position& pos, const bool take_damage) : block(block)
+            {
+                height = pos.y;
+                if (block == nullptr)
+                {
+                    flags = Flags::Empty;
+                    return;
+                }
+
+                if (take_damage && block->IsHazardous())
+                {
+                    flags = Flags::Hazardous;
+                    return;
+                }
+
+                if (block->IsFluidOrWaterlogged() && !block->IsSolid())
+                {
+                    flags = Flags::Climbable | Flags::Fluid;
+                    return;
+                }
+
+                if (block->IsClimbable())
+                {
+                    flags = Flags::Climbable;
+                    return;
+                }
+
+                if (block->IsSolid())
+                {
+                    flags = Flags::Solid;
+                    const auto& colliders = block->GetCollidersAtPos(pos);
+                    for (const auto& c : colliders)
+                    {
+                        height = std::max(static_cast<float>(c.GetMax().y), height);
+                    }
+                }
+                else
+                {
+                    flags = Flags::Empty;
                 }
             }
-            else
+
+            const Blockstate* GetBlockstate() const { return block; }
+            bool IsEmpty() const { return flags == Flags::Empty; }
+            bool IsSolid() const { return (flags & Flags::Solid) != Flags::Empty; }
+            bool IsHazardous() const { return (flags & Flags::Hazardous) != Flags::Empty; }
+            bool IsClimbable() const { return (flags & Flags::Climbable) != Flags::Empty; }
+            bool IsFluid() const { return (flags & Flags::Fluid) != Flags::Empty; }
+            float GetHeight() const { return height; }
+
+        private:
+            const Blockstate* block = nullptr;
+            float height = 0.0f;
+            enum class Flags : unsigned char
             {
-                empty = true;
-            }
-        }
+                Empty     = 0,
+                Solid     = 1 << 0,
+                Hazardous = 1 << 1,
+                Climbable = 1 << 2,
+                Fluid     = 1 << 3,
+            } flags = Flags::Empty;
 
-        const Blockstate* GetBlockstate() const { return block; }
-        bool IsEmpty() const { return empty; }
-        bool IsSolid() const { return solid; }
-        bool IsHazardous() const { return hazardous; }
-        bool IsClimbable() const { return climbable; }
-        bool IsFluid() const { return fluid; }
-        float GetHeight() const { return height; }
+            friend constexpr Flags operator|(Flags a, Flags b) noexcept { return static_cast<Flags>(static_cast<unsigned char>(a) | static_cast<unsigned char>(b)); }
+            friend constexpr Flags operator&(Flags a, Flags b) noexcept { return static_cast<Flags>(static_cast<unsigned char>(a) & static_cast<unsigned char>(b)); }
+        };
 
-    private:
-        const Blockstate* block = nullptr;
-        bool empty = true;
-        bool solid = false;
-        bool hazardous = false;
-        bool climbable = false;
-        bool fluid = false;
-        float height = 0.0f;
-    };
-
-    class BlockCache
-    {
-    public:
-        BlockCache(const World& world, const bool take_damage) : world(world), take_damage(take_damage)
+        class BlockCache
         {
-
-        }
-
-        const PathfindingBlockstate& Get(const Position& pos)
-        {
-            auto it = cache.find(pos);
-            if (it == cache.end())
+        public:
+            BlockCache(const World& world, const bool take_damage) : world(world), take_damage(take_damage)
             {
-                it = cache.emplace(pos, PathfindingBlockstate(world.GetBlock(pos), pos, take_damage)).first;
+
             }
-            return it->second;
-        }
 
-    private:
-        const World& world;
-        const bool take_damage;
-        std::unordered_map<Position, PathfindingBlockstate> cache;
-    };
+            const PathfindingBlockstate& Get(const Position& pos)
+            {
+                auto it = cache.find(pos);
+                if (it == cache.end())
+                {
+                    it = cache.emplace(pos, PathfindingBlockstate(world.GetBlock(pos), pos, take_damage)).first;
+                }
+                return it->second;
+            }
 
-    struct PosFloatPairHash
-    {
-    public:
-        size_t operator()(const std::pair<Position, float>& p) const
+        private:
+            const World& world;
+            const bool take_damage;
+            std::unordered_map<Position, PathfindingBlockstate> cache;
+        };
+
+        struct PosFloatPairHash
         {
-            size_t value = std::hash<Position>()(p.first);
-            value ^= std::hash<float>()(p.second) + 0x9e3779b9 + (value << 6) + (value >> 2);
-            return value;
-        }
-    };
+        public:
+            size_t operator()(const std::pair<Position, float>& p) const
+            {
+                size_t value = std::hash<Position>()(p.first);
+                value ^= std::hash<float>()(p.second) + 0x9e3779b9 + (value << 6) + (value >> 2);
+                return value;
+            }
+        };
 
-    std::vector<std::pair<Position, float>> FindPath(
-        const std::shared_ptr<World>& world,
-        const Position& start, const Position& end,
-        const int dist_tolerance, const int min_end_dist, const int min_end_dist_xz,
-        const bool allow_jump, const bool take_damage, const float step_height
-    )
-    {
         struct PathNode
         {
             std::pair<Position, float> pos; // <Block in which the feet are, feet height>
@@ -139,7 +194,15 @@ namespace Botcraft
                 return score > rhs.score;
             }
         };
+    }
 
+    std::vector<std::pair<Position, float>> FindPath(
+        const std::shared_ptr<World>& world,
+        const Position& start, const Position& end,
+        const int dist_tolerance, const int min_end_dist, const int min_end_dist_xz,
+        const bool allow_jump, const bool take_damage, const float step_height
+    )
+    {
         constexpr int budget_visit = 15000;
 
         const std::array<Position, 4> neighbour_offsets = { Position(1, 0, 0), Position(-1, 0, 0), Position(0, 0, 1), Position(0, 0, -1) };
@@ -147,10 +210,20 @@ namespace Botcraft
         std::unordered_map<std::pair<Position, float>, std::pair<Position, float>, PosFloatPairHash> came_from;
         std::unordered_map<std::pair<Position, float>, float, PosFloatPairHash> cost;
 
-        // Lower bound of the remaining cost
+        // Approximation of the remaining cost to reach the goal
         auto heuristic = [&](const Position& p) {
-            const int d = std::abs(p.x - end.x) + std::abs(p.y - end.y) + std::abs(p.z - end.z);
-            return static_cast<float>(std::max(0, d - dist_tolerance));
+            const int dx = end.x - p.x;
+            const int dy = end.y - p.y;
+            const int dz = end.z - p.z;
+
+            const int d = std::abs(dx) + std::abs(dy) + std::abs(dz);
+            if (d == 0)
+            {
+                return 0.0f;
+            }
+
+            // Scale down the heuristic cost by dist_tolerance
+            return TickCost::TickHeuristic(dx, dy, dz) * static_cast<float>(std::max(0, d - dist_tolerance)) / static_cast<float>(d);
         };
 
         auto add_node_if_better = [&](const std::pair<Position, float>& new_pos, float new_cost, const PathNode& from) {
@@ -230,9 +303,9 @@ namespace Botcraft
                 && !vertical_surroundings[1].IsHazardous()
                 && !vertical_surroundings[0].IsSolid()
                 && !vertical_surroundings[0].IsHazardous()
-                )
+            )
             {
-                const float new_cost = cost[current_node.pos] + 1.0f;
+                const float new_cost = cost[current_node.pos] + TickCost::ladder_up;
                 const std::pair<Position, float> new_pos = {
                     current_node.pos.first + Position(0, 1, 0),
                     current_node.pos.first.y + 1.0f
@@ -254,7 +327,7 @@ namespace Botcraft
                     vertical_surroundings[3].IsSolid()) // if not, it means we stand on 3. Height difference check is not necessary, as the feet are in 2, we know 3 is at least 1 tall
             )
             {
-                const float new_cost = cost[current_node.pos] + 1.5f;
+                const float new_cost = cost[current_node.pos] + TickCost::ladder_up + TickCost::jump_penalty;
                 const std::pair<Position, float> new_pos = {
                     current_node.pos.first + Position(0, 1, 0),
                     current_node.pos.first.y + 1.0f
@@ -270,9 +343,9 @@ namespace Botcraft
             // ?
             if (!vertical_surroundings[2].IsSolid() &&
                 vertical_surroundings[3].IsClimbable()
-                )
+            )
             {
-                const float new_cost = cost[current_node.pos] + 1.0f;
+                const float new_cost = cost[current_node.pos] + TickCost::ladder_down;
                 const std::pair<Position, float> new_pos = {
                     current_node.pos.first + Position(0, -1, 0),
                     current_node.pos.first.y - 1.0f
@@ -287,14 +360,14 @@ namespace Botcraft
             //
             // o
             if (!vertical_surroundings[2].IsSolid() &&
-                vertical_surroundings[3].IsClimbable()
-                && vertical_surroundings[4].IsEmpty()
-                && !vertical_surroundings[5].IsEmpty()
-                && !vertical_surroundings[5].IsHazardous()
-                )
+                 vertical_surroundings[3].IsClimbable() &&
+                 vertical_surroundings[4].IsEmpty() &&
+                !vertical_surroundings[5].IsEmpty()&&
+                !vertical_surroundings[5].IsHazardous()
+            )
             {
                 const bool above_block = vertical_surroundings[5].IsClimbable() || vertical_surroundings[5].GetHeight() + 1e-3f > current_node.pos.first.y - 2;
-                const float new_cost = cost[current_node.pos] + 3.0f - 1.0f * above_block;
+                const float new_cost = cost[current_node.pos] + TickCost::FallTicks(3 - above_block);
                 const std::pair<Position, float> new_pos = {
                     current_node.pos.first + Position(0, -3 + 1 * above_block, 0),
                     above_block ? std::max(current_node.pos.first.y - 2.0f, vertical_surroundings[5].GetHeight()) : vertical_surroundings[5].GetHeight()
@@ -310,15 +383,15 @@ namespace Botcraft
             //
             //
             // o
-            if (vertical_surroundings[2].IsClimbable()
-                && vertical_surroundings[3].IsEmpty()
-                && vertical_surroundings[4].IsEmpty()
-                && !vertical_surroundings[5].IsEmpty()
-                && !vertical_surroundings[5].IsHazardous()
-                )
+            if ( vertical_surroundings[2].IsClimbable() &&
+                 vertical_surroundings[3].IsEmpty() &&
+                 vertical_surroundings[4].IsEmpty() &&
+                !vertical_surroundings[5].IsEmpty() &&
+                !vertical_surroundings[5].IsHazardous()
+            )
             {
                 const bool above_block = vertical_surroundings[5].IsClimbable() || vertical_surroundings[5].GetHeight() + 1e-3f > current_node.pos.first.y - 2;
-                const float new_cost = cost[current_node.pos] + 3.0f - 1.0f * above_block;
+                const float new_cost = cost[current_node.pos] + TickCost::FallTicks(3 - above_block);
                 const std::pair<Position, float> new_pos = {
                     current_node.pos.first + Position(0, -3 + 1 * above_block, 0),
                     above_block ? std::max(current_node.pos.first.y - 2.0f, vertical_surroundings[5].GetHeight()) : vertical_surroundings[5].GetHeight()
@@ -336,9 +409,9 @@ namespace Botcraft
             // Special case here, we can drop down
             // if there is a climbable at the bottom
             if (!vertical_surroundings[2].IsSolid() &&
-                vertical_surroundings[3].IsClimbable()
-                && vertical_surroundings[4].IsEmpty()
-                && vertical_surroundings[5].IsEmpty()
+                 vertical_surroundings[3].IsClimbable() &&
+                 vertical_surroundings[4].IsEmpty() &&
+                 vertical_surroundings[5].IsEmpty()
             )
             {
                 for (int y = -4; current_node.pos.first.y + y >= world->GetMinY(); --y)
@@ -352,7 +425,7 @@ namespace Botcraft
 
                     if (landing_block.IsClimbable())
                     {
-                        const float new_cost = cost[current_node.pos] + std::abs(y);
+                        const float new_cost = cost[current_node.pos] + TickCost::FallTicks(std::abs(y + 1));
                         const std::pair<Position, float> new_pos = {
                             current_node.pos.first + Position(0, y + 1, 0),
                             current_node.pos.first.y + y + 1.0f
@@ -399,20 +472,21 @@ namespace Botcraft
                 //--- o  ?
                 //    ?  ?
                 //    ?  ?
-                if (!horizontal_surroundings[1].IsSolid()
-                    && !horizontal_surroundings[1].IsHazardous()
-                    && !horizontal_surroundings[2].IsSolid()
-                    && !horizontal_surroundings[2].IsHazardous()
-                    && !horizontal_surroundings[3].IsEmpty()
-                    && !horizontal_surroundings[3].IsHazardous()
-                    && (!horizontal_surroundings[3].IsFluid()   // We can't go from above a fluid to above
-                        || !vertical_surroundings[3].IsFluid()  // another one to avoid "walking on water"
-                        || horizontal_surroundings[2].IsFluid() // except if one or both "leg level" blocks
-                        || vertical_surroundings[2].IsFluid())  // are also fluids
-                    )
+                if (!horizontal_surroundings[1].IsSolid() &&
+                    !horizontal_surroundings[1].IsHazardous() &&
+                    !horizontal_surroundings[2].IsSolid() &&
+                    !horizontal_surroundings[2].IsHazardous() &&
+                    !horizontal_surroundings[3].IsEmpty() &&
+                    !horizontal_surroundings[3].IsHazardous() &&
+                    ( vertical_surroundings[2].IsSolid() ||   // We can't go from above a fluid to above
+                     !horizontal_surroundings[3].IsFluid() || // another one to avoid "walking on water"
+                     !vertical_surroundings[3].IsFluid() ||   // except if one or both "leg level" blocks
+                      horizontal_surroundings[2].IsFluid() || // are also fluids
+                      vertical_surroundings[2].IsFluid())
+                )
                 {
                     const bool above_block = horizontal_surroundings[2].IsClimbable() || horizontal_surroundings[3].IsClimbable() || horizontal_surroundings[3].GetHeight() + 1e-3f > current_node.pos.first.y;
-                    const float new_cost = cost[current_node.pos] + 2.0f - 1.0f * above_block;
+                    const float new_cost = cost[current_node.pos] + (above_block ? TickCost::walk : TickCost::walk_off + TickCost::FallTicks(1));
                     const std::pair<Position, float> new_pos = {
                         next_location + Position(0, -1 + 1 * above_block, 0),
                         above_block ? std::max(static_cast<float>(next_location.y), horizontal_surroundings[3].GetHeight()) : std::max(horizontal_surroundings[3].GetHeight(), horizontal_surroundings[4].GetHeight())
@@ -427,19 +501,19 @@ namespace Botcraft
                 //--- ?  ?
                 //    ?  ?
                 //    ?  ?
-                if (can_jump
-                    && !vertical_surroundings[0].IsSolid()
-                    && !vertical_surroundings[0].IsHazardous()
-                    && vertical_surroundings[1].IsEmpty()
-                    && (vertical_surroundings[2].IsSolid() || !vertical_surroundings[3].IsClimbable())
-                    && !horizontal_surroundings[0].IsSolid()
-                    && !horizontal_surroundings[0].IsHazardous()
-                    && !horizontal_surroundings[1].IsEmpty()
-                    && !horizontal_surroundings[1].IsHazardous()
-                    && horizontal_surroundings[1].GetHeight() - current_node.pos.second < 1.25f
-                    )
+                if (can_jump &&
+                    !vertical_surroundings[0].IsSolid() &&
+                    !vertical_surroundings[0].IsHazardous() &&
+                     vertical_surroundings[1].IsEmpty() &&
+                    (vertical_surroundings[2].IsSolid() || !vertical_surroundings[3].IsClimbable()) &&
+                    !horizontal_surroundings[0].IsSolid() &&
+                    !horizontal_surroundings[0].IsHazardous() &&
+                    !horizontal_surroundings[1].IsEmpty() &&
+                    !horizontal_surroundings[1].IsHazardous() &&
+                     horizontal_surroundings[1].GetHeight() - current_node.pos.second < 1.25f
+                )
                 {
-                    const float new_cost = cost[current_node.pos] + 2.5f;
+                    const float new_cost = cost[current_node.pos] + TickCost::jump_up + TickCost::jump_penalty;
                     const std::pair<Position, float> new_pos = {
                         next_location + Position(0, 1, 0),
                         std::max(horizontal_surroundings[1].GetHeight(), horizontal_surroundings[2].GetHeight()) // for the carpet on wall trick
@@ -453,22 +527,23 @@ namespace Botcraft
                 //--- ?  ?
                 //    ?  ?
                 //    ?  ?
-                if ((can_jump || horizontal_surroundings[2].GetHeight() - current_node.pos.second < step_height)
-                    && !vertical_surroundings[0].IsSolid()
-                    && !vertical_surroundings[0].IsHazardous()
-                    && vertical_surroundings[1].IsEmpty()
-                    && (vertical_surroundings[2].IsSolid() || (vertical_surroundings[2].IsEmpty() && vertical_surroundings[3].IsSolid()))
-                    && !horizontal_surroundings[0].IsSolid()
-                    && !horizontal_surroundings[0].IsHazardous()
-                    && !horizontal_surroundings[1].IsSolid()
-                    && !horizontal_surroundings[1].IsHazardous()
-                    && !horizontal_surroundings[2].IsEmpty()
-                    && !horizontal_surroundings[2].IsHazardous()
-                    && horizontal_surroundings[2].GetHeight() - current_node.pos.second < 1.25f
-                    )
+                if ((can_jump || horizontal_surroundings[2].GetHeight() - current_node.pos.second < step_height) &&
+                    !vertical_surroundings[0].IsSolid() &&
+                    !vertical_surroundings[0].IsHazardous() &&
+                     vertical_surroundings[1].IsEmpty() &&
+                    (vertical_surroundings[2].IsSolid() || (vertical_surroundings[2].IsEmpty() && vertical_surroundings[3].IsSolid())) &&
+                    !horizontal_surroundings[0].IsSolid() &&
+                    !horizontal_surroundings[0].IsHazardous() &&
+                    !horizontal_surroundings[1].IsSolid() &&
+                    !horizontal_surroundings[1].IsHazardous() &&
+                    !horizontal_surroundings[2].IsEmpty() &&
+                    !horizontal_surroundings[2].IsHazardous() &&
+                     horizontal_surroundings[2].GetHeight() - current_node.pos.second < 1.25f
+                )
                 {
                     const bool above_block = horizontal_surroundings[1].IsClimbable() || horizontal_surroundings[2].IsClimbable() || horizontal_surroundings[2].GetHeight() + 1e-3f > current_node.pos.first.y + 1;
-                    const float new_cost = cost[current_node.pos] + 1.0f + 1.0f * above_block + 0.5f * (horizontal_surroundings[1].IsClimbable() || horizontal_surroundings[2].GetHeight() - vertical_surroundings[2].GetHeight() > 0.5);
+                    const bool needs_jump = horizontal_surroundings[1].IsClimbable() || horizontal_surroundings[2].IsClimbable() || horizontal_surroundings[2].GetHeight() - vertical_surroundings[2].GetHeight() > 0.5;
+                    const float new_cost = cost[current_node.pos] + (needs_jump ? TickCost::jump_up + TickCost::jump_penalty : TickCost::walk);
                     const std::pair<Position, float> new_pos = {
                         next_location + Position(0, 1 * above_block, 0),
                         above_block ? std::max(current_node.pos.first.y + 1.0f, horizontal_surroundings[2].GetHeight()) : std::max(horizontal_surroundings[2].GetHeight(), horizontal_surroundings[3].GetHeight())
@@ -482,16 +557,16 @@ namespace Botcraft
                 //---    ?
                 //    o  ?
                 //    ?  ?
-                if (!horizontal_surroundings[1].IsSolid()
-                    && !horizontal_surroundings[1].IsHazardous()
-                    && horizontal_surroundings[2].IsEmpty()
-                    && horizontal_surroundings[3].IsEmpty()
-                    && !horizontal_surroundings[4].IsEmpty()
-                    && !horizontal_surroundings[4].IsHazardous()
-                    )
+                if (!horizontal_surroundings[1].IsSolid() &&
+                    !horizontal_surroundings[1].IsHazardous() &&
+                     horizontal_surroundings[2].IsEmpty() &&
+                     horizontal_surroundings[3].IsEmpty() &&
+                    !horizontal_surroundings[4].IsEmpty() &&
+                    !horizontal_surroundings[4].IsHazardous()
+                )
                 {
                     const bool above_block = horizontal_surroundings[4].IsClimbable() || horizontal_surroundings[4].GetHeight() + 1e-3f > current_node.pos.first.y - 1;
-                    const float new_cost = cost[current_node.pos] + 3.5f - 1.0f * above_block;
+                    const float new_cost = cost[current_node.pos] + TickCost::walk_off + TickCost::FallTicks(2 - above_block);
                     const std::pair<Position, float> new_pos = {
                         next_location + Position(0, -2 + 1 * above_block, 0),
                         above_block ? std::max(current_node.pos.first.y - 1.0f, horizontal_surroundings[4].GetHeight()) : std::max(horizontal_surroundings[4].GetHeight(), horizontal_surroundings[5].GetHeight())
@@ -505,17 +580,17 @@ namespace Botcraft
                 //---    ?
                 //       ?
                 //    o  ?
-                if (!horizontal_surroundings[1].IsSolid()
-                    && !horizontal_surroundings[1].IsHazardous()
-                    && horizontal_surroundings[2].IsEmpty()
-                    && horizontal_surroundings[3].IsEmpty()
-                    && horizontal_surroundings[4].IsEmpty()
-                    && !horizontal_surroundings[5].IsEmpty()
-                    && !horizontal_surroundings[5].IsHazardous()
-                    )
+                if (!horizontal_surroundings[1].IsSolid() &&
+                    !horizontal_surroundings[1].IsHazardous() &&
+                     horizontal_surroundings[2].IsEmpty() &&
+                     horizontal_surroundings[3].IsEmpty() &&
+                     horizontal_surroundings[4].IsEmpty() &&
+                    !horizontal_surroundings[5].IsEmpty() &&
+                    !horizontal_surroundings[5].IsHazardous()
+                )
                 {
                     const bool above_block = horizontal_surroundings[5].IsClimbable() || horizontal_surroundings[5].GetHeight() + 1e-3f > current_node.pos.first.y - 2;
-                    const float new_cost = cost[current_node.pos] + 4.5f - 1.0f * above_block;
+                    const float new_cost = cost[current_node.pos] + TickCost::walk_off + TickCost::FallTicks(3 - above_block);
                     const std::pair<Position, float> new_pos = {
                         next_location + Position(0, -3 + 1 * above_block, 0),
                         above_block ? std::max(current_node.pos.first.y - 2.0f, horizontal_surroundings[5].GetHeight()) : horizontal_surroundings[5].GetHeight() // no carpet on wall check here as we don't have the block below
@@ -531,12 +606,12 @@ namespace Botcraft
                 //       ?
                 // Special case here, we can drop down
                 // if there is a climbable at the bottom
-                if (!horizontal_surroundings[1].IsSolid()
-                    && !horizontal_surroundings[1].IsHazardous()
-                    && horizontal_surroundings[2].IsEmpty()
-                    && horizontal_surroundings[3].IsEmpty()
-                    && horizontal_surroundings[4].IsEmpty()
-                    && horizontal_surroundings[5].IsEmpty()
+                if (!horizontal_surroundings[1].IsSolid() &&
+                    !horizontal_surroundings[1].IsHazardous() &&
+                     horizontal_surroundings[2].IsEmpty() &&
+                     horizontal_surroundings[3].IsEmpty() &&
+                     horizontal_surroundings[4].IsEmpty() &&
+                     horizontal_surroundings[5].IsEmpty()
                 )
                 {
                     for (int y = -4; next_location.y + y >= world->GetMinY(); --y)
@@ -550,7 +625,7 @@ namespace Botcraft
 
                         if (landing_block.IsClimbable())
                         {
-                            const float new_cost = cost[current_node.pos] + std::abs(y) + 1.5f;
+                            const float new_cost = cost[current_node.pos] + TickCost::FallTicks(std::abs(y + 1)) + TickCost::walk_off;
                             const std::pair<Position, float> new_pos = {
                                 next_location + Position(0, y + 1, 0),
                                 next_location.y + y + 1.0f
@@ -564,23 +639,28 @@ namespace Botcraft
 
                 // If we can't make jumps, don't bother explore the rest
                 // of the cases
-                if (!allow_jump
-                    || !can_jump
-                    || vertical_surroundings[0].IsSolid()       // Block above
-                    || vertical_surroundings[0].IsHazardous()   // Block above
-                    || vertical_surroundings[1].IsSolid()       // Block above
-                    || vertical_surroundings[1].IsHazardous()   // Block above
-                    || vertical_surroundings[3].IsFluid()       // "Walking" on fluid
-                    || (!vertical_surroundings[2].IsSolid() &&  // Feet on nothing (inside climbable)
-                        vertical_surroundings[3].IsEmpty())
-                    || horizontal_surroundings[0].IsSolid()     // Block above next column
-                    || horizontal_surroundings[0].IsHazardous() // Hazard above next column
-                    || horizontal_surroundings[1].IsSolid()     // Non empty block in next column, can't jump through it
-                    || horizontal_surroundings[1].IsHazardous() // Non empty block in next column, can't jump through it
-                    || horizontal_surroundings[2].IsSolid()     // Non empty block in next column, can't jump through it
-                    || horizontal_surroundings[2].IsHazardous() // Non empty block in next column, can't jump through it
-                    || horizontal_surroundings[6].IsSolid()     // Block above nextnext column
-                    || horizontal_surroundings[6].IsHazardous() // Hazard above nextnext column
+                if (!allow_jump ||
+                    !can_jump ||
+                    vertical_surroundings[0].IsSolid() ||          // Block above
+                    vertical_surroundings[0].IsHazardous() ||      // Block above
+                    vertical_surroundings[1].IsSolid() ||          // Block above
+                    vertical_surroundings[1].IsHazardous() ||      // Block above
+                    (!vertical_surroundings[2].IsSolid() &&        // "Walking" on fluid
+                      vertical_surroundings[3].IsFluid()) ||
+                    (!vertical_surroundings[2].IsSolid() &&        // Feet on nothing (inside climbable)
+                      vertical_surroundings[3].IsEmpty()) ||
+                    horizontal_surroundings[0].IsSolid() ||        // Block above next column
+                    horizontal_surroundings[0].IsHazardous() ||    // Hazard above next column
+                    horizontal_surroundings[1].IsSolid() ||        // Non empty block in next column, can't jump through it
+                    horizontal_surroundings[1].IsHazardous() ||    // Non empty block in next column, can't jump through it
+                    horizontal_surroundings[2].IsSolid() ||        // Non empty block in next column, can't jump through it
+                    horizontal_surroundings[2].IsHazardous() ||    // Non empty block in next column, can't jump through it
+                    (horizontal_surroundings[1].IsEmpty() &&       // Next column is plain ground at our height: walking there
+                     horizontal_surroundings[2].IsEmpty() &&       // then moving on reaches everything the big jump can
+                     horizontal_surroundings[3].IsSolid() &&
+                     horizontal_surroundings[3].GetHeight() + 1e-3f >= current_node.pos.second) ||
+                    horizontal_surroundings[6].IsSolid() ||        // Block above nextnext column
+                    horizontal_surroundings[6].IsHazardous()       // Hazard above nextnext column
                 )
                 {
                     continue;
@@ -593,14 +673,12 @@ namespace Botcraft
                 //--- ?  ?
                 //    ?  ?
                 //    ?  ?
-                if (!horizontal_surroundings[7].IsEmpty()
-                    && !horizontal_surroundings[7].IsHazardous()
-                    && horizontal_surroundings[7].GetHeight() - current_node.pos.second < 1.25f
-                    )
+                if (!horizontal_surroundings[7].IsEmpty() &&
+                    !horizontal_surroundings[7].IsHazardous() &&
+                     horizontal_surroundings[7].GetHeight() - current_node.pos.second < 1.25f
+                )
                 {
-                    // 5 > 4.5 as if horizontal_surroundings[3] is solid we prefer to walk then jump instead of big jump
-                    // but if horizontal_surroundings[3] is hazardous we can jump over it
-                    const float new_cost = cost[current_node.pos] + 5.0f;
+                    const float new_cost = cost[current_node.pos] + TickCost::jump_penalty + 2.0f * TickCost::walk;
                     const std::pair<Position, float> new_pos = {
                         next_next_location + Position(0, 1, 0),
                         std::max(horizontal_surroundings[7].GetHeight(), horizontal_surroundings[8].GetHeight()), // for the carpet on wall trick
@@ -614,16 +692,14 @@ namespace Botcraft
                 //--- ?  ?
                 //    ?  ?
                 //    ?  ?
-                if (horizontal_surroundings[7].IsEmpty()
-                    && !horizontal_surroundings[8].IsEmpty()
-                    && !horizontal_surroundings[8].IsHazardous()
-                    && horizontal_surroundings[8].GetHeight() - current_node.pos.second < 1.25f
-                    )
+                if ( horizontal_surroundings[7].IsEmpty() &&
+                    !horizontal_surroundings[8].IsEmpty() &&
+                    !horizontal_surroundings[8].IsHazardous() &&
+                     horizontal_surroundings[8].GetHeight() - current_node.pos.second < 1.25f
+                )
                 {
                     const bool above_block = horizontal_surroundings[8].IsClimbable() || horizontal_surroundings[8].GetHeight() + 1e-3f > current_node.pos.first.y + 1;
-                    // 4 > 3.5 as if horizontal_surroundings[3] is solid we prefer to walk then jump instead of big jump
-                    // but if horizontal_surroundings[3] is hazardous we can jump over it
-                    const float new_cost = cost[current_node.pos] + 3.0f + 1.0f * above_block;
+                    const float new_cost = cost[current_node.pos] + TickCost::jump_penalty + 2.0f * TickCost::walk;
                     const std::pair<Position, float> new_pos = {
                         next_next_location + Position(0, above_block * 1, 0),
                         above_block ? std::max(current_node.pos.first.y + 1.0f, horizontal_surroundings[8].GetHeight()) : std::max(horizontal_surroundings[8].GetHeight(), horizontal_surroundings[9].GetHeight())
@@ -637,14 +713,14 @@ namespace Botcraft
                 //--- ?  o
                 //    ?  ?
                 //    ?  ?
-                if (horizontal_surroundings[7].IsEmpty()
-                    && horizontal_surroundings[8].IsEmpty()
-                    && !horizontal_surroundings[9].IsEmpty()
-                    && !horizontal_surroundings[9].IsHazardous()
-                    )
+                if ( horizontal_surroundings[7].IsEmpty() &&
+                     horizontal_surroundings[8].IsEmpty() &&
+                    !horizontal_surroundings[9].IsEmpty() &&
+                    !horizontal_surroundings[9].IsHazardous()
+                )
                 {
                     const bool above_block = horizontal_surroundings[9].IsClimbable() || horizontal_surroundings[9].GetHeight() + 1e-3f > current_node.pos.first.y;
-                    const float new_cost = cost[current_node.pos] + 3.5f - 1.0f * above_block;
+                    const float new_cost = cost[current_node.pos] + TickCost::jump_penalty + 2.0f * TickCost::walk + TickCost::FallTicks(1 - above_block);
                     const std::pair<Position, float> new_pos = {
                         next_next_location + Position(0,  -1 + 1 * above_block, 0),
                         above_block ? std::max(static_cast<float>(current_node.pos.first.y), horizontal_surroundings[9].GetHeight()) : std::max(horizontal_surroundings[9].GetHeight(), horizontal_surroundings[10].GetHeight())
@@ -658,15 +734,15 @@ namespace Botcraft
                 //--- ?
                 //    ?  o
                 //    ?  ?
-                if (horizontal_surroundings[7].IsEmpty()
-                    && horizontal_surroundings[8].IsEmpty()
-                    && horizontal_surroundings[9].IsEmpty()
-                    && !horizontal_surroundings[10].IsEmpty()
-                    && !horizontal_surroundings[10].IsHazardous()
-                    )
+                if ( horizontal_surroundings[7].IsEmpty() &&
+                     horizontal_surroundings[8].IsEmpty() &&
+                     horizontal_surroundings[9].IsEmpty() &&
+                    !horizontal_surroundings[10].IsEmpty() &&
+                    !horizontal_surroundings[10].IsHazardous()
+                )
                 {
                     const bool above_block = horizontal_surroundings[10].IsClimbable() || horizontal_surroundings[10].GetHeight() + 1e-3f > current_node.pos.first.y - 1;
-                    const float new_cost = cost[current_node.pos] + 4.5f - 1.0f * above_block;
+                    const float new_cost = cost[current_node.pos] + TickCost::jump_penalty + 2.0f * TickCost::walk + TickCost::FallTicks(2 - above_block);
                     const std::pair<Position, float> new_pos = {
                         next_next_location + Position(0, -2 + 1 * above_block, 0),
                         above_block ? std::max(current_node.pos.first.y - 1.0f, horizontal_surroundings[10].GetHeight()) : std::max(horizontal_surroundings[10].GetHeight(), horizontal_surroundings[11].GetHeight())
@@ -680,16 +756,16 @@ namespace Botcraft
                 //--- ?
                 //    ?
                 //    ?  o
-                if (horizontal_surroundings[7].IsEmpty()
-                    && horizontal_surroundings[8].IsEmpty()
-                    && horizontal_surroundings[9].IsEmpty()
-                    && horizontal_surroundings[10].IsEmpty()
-                    && !horizontal_surroundings[11].IsEmpty()
-                    && !horizontal_surroundings[11].IsHazardous()
-                    )
+                if ( horizontal_surroundings[7].IsEmpty() &&
+                     horizontal_surroundings[8].IsEmpty() &&
+                     horizontal_surroundings[9].IsEmpty() &&
+                     horizontal_surroundings[10].IsEmpty() &&
+                    !horizontal_surroundings[11].IsEmpty() &&
+                    !horizontal_surroundings[11].IsHazardous()
+                )
                 {
                     const bool above_block = horizontal_surroundings[11].IsClimbable() || horizontal_surroundings[11].GetHeight() + 1e-3f > current_node.pos.first.y - 2;
-                    const float new_cost = cost[current_node.pos] + 6.5f - 1.0f * above_block;
+                    const float new_cost = cost[current_node.pos] + TickCost::jump_penalty + 2.0f * TickCost::walk + TickCost::FallTicks(3 - above_block);
                     const std::pair<Position, float> new_pos = {
                         next_next_location + Position(0, -3 + 1 * above_block, 0),
                         above_block ? std::max(current_node.pos.first.y - 2.0f, horizontal_surroundings[11].GetHeight()) : horizontal_surroundings[11].GetHeight()
@@ -699,7 +775,7 @@ namespace Botcraft
             } // neighbour loop
         }
 
-        // If search found a node we know it'll be the cheapest one
+        // If search found a node we know it'll be close to the cheapest one (not exactly due to the heuristics being approximate)
         auto it_end_path = found.has_value() ? came_from.find(found.value()) : came_from.begin();
         // Otherwise, take the closest one to the goal, cheapest cost on ties
         if (!found.has_value())

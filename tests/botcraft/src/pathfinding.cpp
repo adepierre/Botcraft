@@ -29,6 +29,15 @@ const Blockstate* FindBlock(const std::string& name, const std::map<std::string,
     throw std::runtime_error("No blockstate matching " + name + " with given variables values");
 }
 
+const Blockstate* FindDryBlock(const std::string& name)
+{
+#if PROTOCOL_VERSION < 347 /* < 1.13 */
+    return FindBlock(name);
+#else
+    return FindBlock(name, { { "waterlogged", "false" } });
+#endif
+}
+
 void Fill(std::map<Position, const Blockstate*>& blocks, const Position& from, const Position& to, const Blockstate* block)
 {
     for (int x = from.x; x <= to.x; ++x)
@@ -111,7 +120,7 @@ TEST_CASE("ladder")
 {
     std::map<Position, const Blockstate*> blocks;
     blocks[Position(0, 0, 0)] = FindBlock("stone");
-    Fill(blocks, Position(0, 1, 0), Position(0, 3, 0), FindBlock("ladder"));
+    Fill(blocks, Position(0, 1, 0), Position(0, 3, 0), FindDryBlock("ladder"));
     const std::shared_ptr<World> world = BuildWorld(blocks);
 
     SECTION("up")
@@ -186,4 +195,94 @@ TEST_CASE("dist_tolerance")
 
     CHECK(path.back().first == Position(7, 1, 0));
     CHECK(path.size() == 7);
+}
+
+TEST_CASE("jump up two blocks ahead")
+{
+    // Feet start at (0, 1, 0), the step up is at x = 2, and x = 1 holds the floor block under test
+    const auto find_path = [](const Blockstate* middle_floor) {
+        std::map<Position, const Blockstate*> blocks;
+        blocks[Position(0, 0, 0)] = FindBlock("stone");
+        Fill(blocks, Position(2, 0, 0), Position(2, 1, 0), FindBlock("stone"));
+        if (middle_floor != nullptr)
+        {
+            blocks[Position(1, 0, 0)] = middle_floor;
+        }
+        return FindPath(BuildWorld(blocks), Position(0, 1, 0), Position(2, 2, 0), 0, 0, 0, true, true);
+    };
+
+    SECTION("gap big jump")
+    {
+        const auto path = find_path(nullptr);
+        CHECK(path.size() == 1);
+        CHECK(path.back().first == Position(2, 2, 0));
+    }
+
+    SECTION("solid floor then jump")
+    {
+        const auto path = find_path(FindBlock("stone"));
+        REQUIRE(path.size() == 2);
+        CHECK(path[0].first == Position(1, 1, 0));
+        CHECK(path[1].first == Position(2, 2, 0));
+    }
+
+    SECTION("too low to jump up")
+    {
+#if PROTOCOL_VERSION < 347 /* < 1.13 */
+        const auto path = find_path(FindBlock("carpet"));
+#else
+        const auto path = find_path(FindBlock("white_carpet"));
+#endif
+        CHECK(path.size() == 1);
+        CHECK(path.back().first == Position(2, 2, 0));
+    }
+
+    SECTION("can't jump up")
+    {
+        const auto path = find_path(FindDryBlock("ladder"));
+        CHECK(path.size() == 1);
+        CHECK(path.back().first == Position(2, 2, 0));
+    }
+}
+
+TEST_CASE("lily pad")
+{
+#if PROTOCOL_VERSION < 347 /* < 1.13 */
+    const Blockstate* lily_pad = FindBlock("waterlily");
+#else
+    const Blockstate* lily_pad = FindBlock("lily_pad");
+#endif
+
+    SECTION("jump")
+    {
+        std::map<Position, const Blockstate*> blocks;
+        blocks[Position(0, 0, 0)] = FindBlock("water");
+        blocks[Position(0, 1, 0)] = lily_pad;
+        blocks[Position(2, 0, 0)] = FindBlock("stone");
+
+        const auto path = FindPath(BuildWorld(blocks), Position(0, 1, 0), Position(2, 1, 0), 0, 0, 0, true, true);
+        CHECK(path.size() == 1);
+        CHECK(path.back().first == Position(2, 1, 0));
+    }
+
+    SECTION("step off")
+    {
+        std::map<Position, const Blockstate*> blocks;
+        Fill(blocks, Position(0, 0, 0), Position(1, 0, 0), FindBlock("water"));
+        blocks[Position(0, 1, 0)] = lily_pad;
+
+        const auto path = FindPath(BuildWorld(blocks), Position(0, 1, 0), Position(1, 0, 0), 0, 0, 0, true, true);
+        CHECK(path.back().first == Position(1, 0, 0));
+    }
+}
+
+TEST_CASE("long search")
+{
+    std::map<Position, const Blockstate*> blocks;
+    Fill(blocks, Position(0, 0, -40), Position(400, 0, 40), FindBlock("stone"));
+
+    const auto path = FindPath(BuildWorld(blocks), Position(0, 1, 0), Position(400, 1, 0), 0, 0, 0, true, true);
+
+    CHECK(path.back().first == Position(400, 1, 0));
+    CHECK(path.size() == 400);
 }
