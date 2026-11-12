@@ -247,10 +247,10 @@ std::vector<std::unordered_set<Position>> GroupBlocksInComponents(const Position
         {
             const Position pathfinding_start = *components[i].begin() + Position(0, 1, 0);
             const Position pathfinding_end = *current_component.begin() + Position(0, 1, 0);
-            const std::vector<std::pair<Position, float>> path = FindPath(world, pathfinding_start, pathfinding_end, 0, 0, 0, false, true);
-            const std::vector<std::pair<Position, float>> reversed_path = FindPath(world, pathfinding_end, pathfinding_start, 0, 0, 0, false, true);
+            const std::vector<PathStep> path = FindPath(world, pathfinding_start, pathfinding_end, 0, 0, 0, false, true);
+            const std::vector<PathStep> reversed_path = FindPath(world, pathfinding_end, pathfinding_start, 0, 0, 0, false, true);
             // If we can pathfind from start to end (both ways to prevent cliff falls that would only allow one-way travel)
-            if (path.back().first == pathfinding_end && reversed_path.back().first == pathfinding_start)
+            if (path.back().block == pathfinding_end && reversed_path.back().block == pathfinding_start)
             {
                 merged = true;
                 // Add link between the two components as non adjacent neighbours
@@ -259,8 +259,8 @@ std::vector<std::unordered_set<Position>> GroupBlocksInComponents(const Position
                 {
                     // If the pathfinding crosses the boundaries of the work area anywhere else than the ladder,
                     // cancel the merging of the components
-                    if ((path[j].first.x < start.x || path[j].first.x > end.x || path[j].first.z < start.z || path[j].first.z > end.z) &&
-                        path[j].first.x != start_point.x && path[j].first.z != start_point.z)
+                    if ((path[j].block.x < start.x || path[j].block.x > end.x || path[j].block.z < start.z || path[j].block.z > end.z) &&
+                        path[j].block.x != start_point.x && path[j].block.z != start_point.z)
                     {
                         merged = false;
                         break;
@@ -269,10 +269,10 @@ std::vector<std::unordered_set<Position>> GroupBlocksInComponents(const Position
                     if (additional_neighbours != nullptr)
                     {
                         // If component index of the current path position is equal to the one currently compared to (i)
-                        auto it = components_index.find(path[j].first + Position(0, -1, 0));
+                        auto it = components_index.find(path[j].block + Position(0, -1, 0));
                         if (it != components_index.end() && it->second == i)
                         {
-                            path_block_component1 = path[j].first + Position(0, -1, 0);
+                            path_block_component1 = path[j].block + Position(0, -1, 0);
                         }
                     }
                 }
@@ -281,8 +281,8 @@ std::vector<std::unordered_set<Position>> GroupBlocksInComponents(const Position
                 {
                     // If the pathfinding crosses the boundaries of the work area anywhere else than the ladder,
                     // cancel the merging of the components
-                    if ((reversed_path[j].first.x < start.x || reversed_path[j].first.x > end.x || reversed_path[j].first.z < start.z || reversed_path[j].first.z > end.z) &&
-                        reversed_path[j].first.x != start_point.x && reversed_path[j].first.z != start_point.z)
+                    if ((reversed_path[j].block.x < start.x || reversed_path[j].block.x > end.x || reversed_path[j].block.z < start.z || reversed_path[j].block.z > end.z) &&
+                        reversed_path[j].block.x != start_point.x && reversed_path[j].block.z != start_point.z)
                     {
                         merged = false;
                         break;
@@ -291,10 +291,10 @@ std::vector<std::unordered_set<Position>> GroupBlocksInComponents(const Position
                     if (additional_neighbours != nullptr)
                     {
                         // If component index of the current path position is equal to the current one to add (components.size())
-                        auto it = components_index.find(reversed_path[j].first + Position(0, -1, 0));
+                        auto it = components_index.find(reversed_path[j].block + Position(0, -1, 0));
                         if (it != components_index.end() && it->second == components.size())
                         {
-                            path_block_component2 = reversed_path[j].first + Position(0, -1, 0);
+                            path_block_component2 = reversed_path[j].block + Position(0, -1, 0);
                         }
                     }
                 }

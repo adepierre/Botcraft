@@ -93,7 +93,8 @@ TEST_CASE("flat floor")
     const auto path = FindPath(BuildWorld(blocks), Position(0, 1, 0), Position(5, 1, 0), 0, 0, 0, false, true);
 
     CHECK(path.size() == 5);
-    CHECK(path.back().first == Position(5, 1, 0));
+    CHECK(path.back().block == Position(5, 1, 0));
+    CHECK(path.back().movement_type == MovementType::Walk);
 }
 
 TEST_CASE("allow_jump")
@@ -103,8 +104,8 @@ TEST_CASE("allow_jump")
     Fill(blocks, Position(3, 0, 0), Position(4, 0, 0), FindBlock("stone"));
     const std::shared_ptr<World> world = BuildWorld(blocks);
 
-    CHECK(FindPath(world, Position(0, 1, 0), Position(4, 1, 0), 0, 0, 0, true, true).back().first == Position(4, 1, 0));
-    CHECK(FindPath(world, Position(0, 1, 0), Position(4, 1, 0), 0, 0, 0, false, true).back().first != Position(4, 1, 0));
+    CHECK(FindPath(world, Position(0, 1, 0), Position(4, 1, 0), 0, 0, 0, true, true).back().block == Position(4, 1, 0));
+    CHECK(FindPath(world, Position(0, 1, 0), Position(4, 1, 0), 0, 0, 0, false, true).back().block != Position(4, 1, 0));
 }
 
 TEST_CASE("jump up one block")
@@ -113,7 +114,7 @@ TEST_CASE("jump up one block")
     Fill(blocks, Position(0, 0, 0), Position(1, 0, 0), FindBlock("stone"));
     blocks[Position(1, 1, 0)] = FindBlock("stone");
 
-    CHECK(FindPath(BuildWorld(blocks), Position(0, 1, 0), Position(1, 2, 0), 0, 0, 0, true, true).back().first == Position(1, 2, 0));
+    CHECK(FindPath(BuildWorld(blocks), Position(0, 1, 0), Position(1, 2, 0), 0, 0, 0, true, true).back().block == Position(1, 2, 0));
 }
 
 TEST_CASE("ladder")
@@ -127,14 +128,16 @@ TEST_CASE("ladder")
     {
         const auto path = FindPath(world, Position(0, 1, 0), Position(0, 3, 0), 0, 0, 0, true, true);
         CHECK(path.size() == 2);
-        CHECK(path.back().first == Position(0, 3, 0));
+        CHECK(path.back().block == Position(0, 3, 0));
+        CHECK(path.back().movement_type == MovementType::ClimbUp);
     }
 
     SECTION("down")
     {
         const auto path = FindPath(world, Position(0, 3, 0), Position(0, 1, 0), 0, 0, 0, true, true);
         CHECK(path.size() == 2);
-        CHECK(path.back().first == Position(0, 1, 0));
+        CHECK(path.back().block == Position(0, 1, 0));
+        CHECK(path.back().movement_type == MovementType::ClimbDown);
     }
 }
 
@@ -151,7 +154,7 @@ TEST_CASE("wall and carpet")
 #else
         blocks[Position(1, 2, 0)] = FindBlock("white_carpet");
 #endif
-        CHECK(FindPath(BuildWorld(blocks), Position(0, 1, 0), Position(1, 2, 0), 0, 0, 0, true, true).back().first == Position(1, 2, 0));
+        CHECK(FindPath(BuildWorld(blocks), Position(0, 1, 0), Position(1, 2, 0), 0, 0, 0, true, true).back().block == Position(1, 2, 0));
     }
 
     SECTION("without carpet nok")
@@ -159,7 +162,7 @@ TEST_CASE("wall and carpet")
         std::map<Position, const Blockstate*> blocks;
         Fill(blocks, Position(0, 0, 0), Position(1, 0, 0), FindBlock("stone"));
         blocks[Position(1, 1, 0)] = FindBlock("cobblestone_wall");
-        CHECK(FindPath(BuildWorld(blocks), Position(0, 1, 0), Position(1, 2, 0), 0, 0, 0, true, true).back().first != Position(1, 2, 0));
+        CHECK(FindPath(BuildWorld(blocks), Position(0, 1, 0), Position(1, 2, 0), 0, 0, 0, true, true).back().block != Position(1, 2, 0));
     }
 }
 
@@ -170,7 +173,7 @@ TEST_CASE("drop on block")
         std::map<Position, const Blockstate*> blocks;
         blocks[Position(0, 4, 0)] = FindBlock("stone");
         blocks[Position(1, 2, 0)] = FindBlock("stone");
-        CHECK(FindPath(BuildWorld(blocks), Position(0, 5, 0), Position(1, 3, 0), 0, 0, 0, true, true).back().first == Position(1, 3, 0));
+        CHECK(FindPath(BuildWorld(blocks), Position(0, 5, 0), Position(1, 3, 0), 0, 0, 0, true, true).back().block == Position(1, 3, 0));
     }
 
     SECTION("3 blocks nok")
@@ -178,7 +181,7 @@ TEST_CASE("drop on block")
         std::map<Position, const Blockstate*> blocks;
         blocks[Position(0, 4, 2)] = FindBlock("stone");
         blocks[Position(1, 1, 2)] = FindBlock("stone");
-        CHECK(FindPath(BuildWorld(blocks), Position(0, 5, 2), Position(1, 2, 2), 0, 0, 0, true, true).back().first != Position(1, 2, 2));
+        CHECK(FindPath(BuildWorld(blocks), Position(0, 5, 2), Position(1, 2, 2), 0, 0, 0, true, true).back().block != Position(1, 2, 2));
     }
 }
 
@@ -193,7 +196,7 @@ TEST_CASE("dist_tolerance")
         3, 0, 0, false, true
     );
 
-    CHECK(path.back().first == Position(7, 1, 0));
+    CHECK(path.back().block == Position(7, 1, 0));
     CHECK(path.size() == 7);
 }
 
@@ -215,15 +218,18 @@ TEST_CASE("jump up two blocks ahead")
     {
         const auto path = find_path(nullptr);
         CHECK(path.size() == 1);
-        CHECK(path.back().first == Position(2, 2, 0));
+        CHECK(path.back().block == Position(2, 2, 0));
+        CHECK(path.back().movement_type == MovementType::GapJump);
     }
 
     SECTION("solid floor then jump")
     {
         const auto path = find_path(FindBlock("stone"));
         REQUIRE(path.size() == 2);
-        CHECK(path[0].first == Position(1, 1, 0));
-        CHECK(path[1].first == Position(2, 2, 0));
+        CHECK(path[0].block == Position(1, 1, 0));
+        CHECK(path[1].block == Position(2, 2, 0));
+        CHECK(path[0].movement_type == MovementType::Walk);
+        CHECK(path[1].movement_type == MovementType::JumpMove);
     }
 
     SECTION("too low to jump up")
@@ -234,14 +240,14 @@ TEST_CASE("jump up two blocks ahead")
         const auto path = find_path(FindBlock("white_carpet"));
 #endif
         CHECK(path.size() == 1);
-        CHECK(path.back().first == Position(2, 2, 0));
+        CHECK(path.back().block == Position(2, 2, 0));
     }
 
     SECTION("can't jump up")
     {
         const auto path = find_path(FindDryBlock("ladder"));
         CHECK(path.size() == 1);
-        CHECK(path.back().first == Position(2, 2, 0));
+        CHECK(path.back().block == Position(2, 2, 0));
     }
 }
 
@@ -262,7 +268,7 @@ TEST_CASE("lily pad")
 
         const auto path = FindPath(BuildWorld(blocks), Position(0, 1, 0), Position(2, 1, 0), 0, 0, 0, true, true);
         CHECK(path.size() == 1);
-        CHECK(path.back().first == Position(2, 1, 0));
+        CHECK(path.back().block == Position(2, 1, 0));
     }
 
     SECTION("step off")
@@ -272,7 +278,7 @@ TEST_CASE("lily pad")
         blocks[Position(0, 1, 0)] = lily_pad;
 
         const auto path = FindPath(BuildWorld(blocks), Position(0, 1, 0), Position(1, 0, 0), 0, 0, 0, true, true);
-        CHECK(path.back().first == Position(1, 0, 0));
+        CHECK(path.back().block == Position(1, 0, 0));
     }
 }
 
@@ -283,6 +289,6 @@ TEST_CASE("long search")
 
     const auto path = FindPath(BuildWorld(blocks), Position(0, 1, 0), Position(400, 1, 0), 0, 0, 0, true, true);
 
-    CHECK(path.back().first == Position(400, 1, 0));
+    CHECK(path.back().block == Position(400, 1, 0));
     CHECK(path.size() == 400);
 }

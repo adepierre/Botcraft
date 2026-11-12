@@ -10,6 +10,24 @@ namespace Botcraft
     class BehaviourClient;
     class World;
 
+    enum class MovementType : unsigned char
+    {
+        Walk,      // walk to the next column, could be stepping up or down if < step_height
+        Jump,      // Jump on the same column
+        JumpMove,  // Jump and move to the next column
+        Drop,      // Move to the next column and drop
+        ClimbUp,   // Climb in the current column
+        ClimbDown, // Climb down in the current column
+        GapJump,   // Jump above a 1-wide gap
+    };
+
+    struct PathStep
+    {
+        Position block;    // block containing the feet
+        float feet_y;      // exact feet height
+        MovementType movement_type; // how to get here from the previous step
+    };
+
     /// @brief Not actually a task. Helper function to compute path between start and end. Does not perfom any movement.
     /// @param world World to do the pathfinding in
     /// @param start Start position
@@ -20,8 +38,8 @@ namespace Botcraft
     /// @param allow_jump If true, allow to jump above 1-wide gaps
     /// @param take_damage If true, bot will avoid blocks that can cause damages like lava or magma blocks
     /// @param step_height Height a bot can go over without jumping (default: 0.6)
-    /// @return A vector of <feet block position, Y position> to go through to reach end +/- min_end_dist. If not possible, will return a path to get as close as possible
-    std::vector<std::pair<Position, float>> FindPath(
+    /// @return A vector of PathStep to go through to reach end +/- min_end_dist. If not possible, will return a path to get as close as possible
+    std::vector<PathStep> FindPath(
         const std::shared_ptr<World>& world,
         const Position& start, const Position& end,
         const int dist_tolerance, const int min_end_dist, const int min_end_dist_xz,
