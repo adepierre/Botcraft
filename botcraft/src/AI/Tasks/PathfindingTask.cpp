@@ -22,6 +22,7 @@ namespace Botcraft
         namespace TickCost
         {
             constexpr float walk = 1.0f / (0.1f * 0.98f / (1.0f - 0.6f * 0.91f)); // speed * input / (1 - friction)
+            constexpr float water_walk = 1.0f / (0.02f * 0.98f / (1.0f - 0.8f)); // water speed * input / (1 - water slow down)
             // Unused for now
             // constexpr float sprint = 1.0f / (0.13f * 0.98f / (1.0f - 0.6f * 0.91f));  // sprint speed * input / (1 - friction)
             // constexpr float sneak = 1.0f / (0.1f * 0.3f * 0.98f / (1.0f - 0.6f * 0.91f));  // sneak speed * input / (1 - friction)
@@ -31,46 +32,11 @@ namespace Botcraft
             constexpr float jump_penalty = 2.0f; // constant penalty to prevent jumping when not necessary
             constexpr float walk_off = 0.8f * walk; // 0.5 block + 0.3 player half width before starting to fall
 
-            // Ticks to fall n blocks
-            float FallTicks(const int n_blocks)
-            {
-                if (n_blocks < 0)
-                {
-                    return 0.0f;
-                }
+            /// @brief Number of ticks to fall N blocks
+            float FallTicks(const int n_blocks);
 
-                // One entry per fall height, vanilla is never higher than 384 blocks but fallback to terminal velocity if necessary
-                static constexpr std::array<float, 385> fall = []() {
-                    std::array<float, 385> table{};
-                    float v_y = -0.08f * 0.98f; // gravity * drag
-                    float fallen = 0.0f;
-                    int ticks = 0;
-                    for (int n = 1; n < static_cast<int>(std::size(table)); ++n)
-                    {
-                        while (fallen < static_cast<float>(n))
-                        {
-                            fallen -= v_y;
-                            v_y = (v_y - 0.08f) * 0.98f;
-                            ++ticks;
-                        }
-                        table[n] = static_cast<float>(ticks);
-                    }
-                    return table;
-                }();
-
-                if (n_blocks <= static_cast<int>(std::size(fall)) - 1)
-                {
-                    return fall[n_blocks];
-                }
-                // fallback to terminal velocity beyond the table
-                return fall.back() + static_cast<float>(n_blocks - static_cast<int>(std::size(fall)) + 1) / (0.08f * 0.98f / (1.0f - 0.98f));
-            }
-
-            float TickHeuristic(const int dx, const int dy, const int dz)
-            {
-                // Approximation of move up/falling down, not strictly correct; trading a bit of optimality for a lot of speed
-                return TickCost::walk * (std::abs(dx) + std::abs(dz)) + (dy > 0 ? TickCost::jump_up - TickCost::walk + TickCost::jump_penalty : -TickCost::FallTicks(2) / 2.0f) * dy;
-            }
+            /// @brief Tick heuristic used for A*
+            float TickHeuristic(const int dx, const int dy, const int dz);
         }
 
         class PathfindingBlockstate
@@ -125,6 +91,8 @@ namespace Botcraft
             bool IsHazardous() const { return (flags & Flags::Hazardous) != Flags::Empty; }
             bool IsClimbable() const { return (flags & Flags::Climbable) != Flags::Empty; }
             bool IsFluid() const { return (flags & Flags::Fluid) != Flags::Empty; }
+            bool CanPassThrough() const { return !IsSolid() && !IsHazardous(); }
+            bool CanLandOn() const { return !IsEmpty() && !IsHazardous(); }
             float GetHeight() const { return height; }
 
         private:
@@ -146,10 +114,7 @@ namespace Botcraft
         class BlockCache
         {
         public:
-            BlockCache(const World& world, const bool take_damage) : world(world), take_damage(take_damage)
-            {
-
-            }
+            BlockCache(const World& world, const bool take_damage) : world(world), take_damage(take_damage) { }
 
             const PathfindingBlockstate& Get(const Position& pos)
             {
@@ -206,13 +171,53 @@ namespace Botcraft
         struct CameFrom
         {
             std::pair<Position, float> pos; // previous pos + feet height
-            MovementType movement_type;
-            float cost; // cost from the start of the path
+            MovementType movement_type = MovementType::Walk;
+            float cost = 0.0f; // cost from the start of the path
         };
+
+        struct ContextColumn
+        {
+            ContextColumn(BlockCache& cache, const Position& feet_pos) :
+                headp1(cache.Get(feet_pos + Position(0, 2, 0))),
+                head  (cache.Get(feet_pos + Position(0, 1, 0))),
+                feet  (cache.Get(feet_pos)),
+                feetm1(cache.Get(feet_pos + Position(0, -1, 0)))
+            {
+
+            }
+
+            const PathfindingBlockstate& headp1;
+            const PathfindingBlockstate& head;
+            const PathfindingBlockstate& feet;
+            const PathfindingBlockstate& feetm1;
+        };
+
+        struct Landing
+        {
+            Position block;
+            float feet_y;
+        };
+
+        /// @brief Find where the feet are when in the block at pos
+        /// @return The block containing the feet and the feet height
+        Landing StandIn(BlockCache& cache, const Position& pos);
+
+        /// @brief Find where the feet are when landing on the block at pos. On top for full blocks, inside it for partial blocks, fluids and climbables.
+        Landing LandOn(BlockCache& cache, const Position& pos);
+
+        /// @brief Number of blocks below the surface of a fluid reached when falling n_blocks (assuming braking by jumping in the water)
+        int DiveDepth(const int n_blocks);
+
+        /// @brief Fall from start onto the a non-empty block below. If take_damage, must be <= 3 blocks or land in a fluid or climbable to be accepted.
+        /// A fluid doesn't stop the fall instantly, so depending on the height, the bot could go through the block
+        /// @return std::nullopt if no valid block, else the block containing the feet and the feet height
+        std::optional<Landing> Fall(BlockCache& cache, const Position& start, int fall_y, const int min_y, const bool take_damage);
+
+        // These functions perform the expansion to get blocks we can reach from a node durint the A* search
 
         void VerticalMoves(
             const PathNode& from,
-            const std::array<PathfindingBlockstate, 6>& vertical_surroundings,
+            const ContextColumn& here,
             const bool can_jump,
             BlockCache& cache,
             const int min_y,
@@ -220,450 +225,252 @@ namespace Botcraft
             std::vector<Candidate>& out
         )
         {
-            // Check all vertical cases that would allow the bot to pass
-            // -
-            // x
-            // ^
-            // ?
-            // ?
-            // ?
-            if ( vertical_surroundings[2].IsClimbable() &&
-                !vertical_surroundings[1].IsSolid() &&
-                !vertical_surroundings[1].IsHazardous() &&
-                !vertical_surroundings[0].IsSolid() &&
-                !vertical_surroundings[0].IsHazardous()
+            const Position& pos = from.pos.first;
+
+            // Climb up the ladder or fluid we are in. With the feet in the middle of the climbable the block
+            // above the head could be hit so check it's not hazardous (TODO: magma block would be fine though)
+            if ( here.feet.IsClimbable() &&
+                 here.head.IsClimbable() &&
+                 here.headp1.CanPassThrough() &&
+                !cache.Get(pos + Position(0, 3, 0)).IsHazardous()
             )
             {
-                out.push_back({
-                    from.pos.first + Position(0, 1, 0),
-                    from.pos.first.y + 1.0f,
-                    TickCost::ladder_up,
-                    MovementType::ClimbUp
-                });
+                const Landing landing = StandIn(cache, pos + Position(0, 1, 0));
+                out.push_back({ landing.block, landing.feet_y, TickCost::ladder_up, MovementType::ClimbUp });
             }
 
-            // -
-            // ^
-            // x
-            // o
-            // ?
-            // ?
+            // Jump from the ground into a climbable at head height
             if (can_jump &&
-                 vertical_surroundings[1].IsClimbable() &&
-                !vertical_surroundings[0].IsSolid() &&
-                !vertical_surroundings[0].IsHazardous() &&
-                (vertical_surroundings[2].IsSolid() || // we stand on top of 2
-                    vertical_surroundings[3].IsSolid()) // if not, it means we stand on 3. Height difference check is not necessary, as the feet are in 2, we know 3 is at least 1 tall
+                here.head.IsClimbable() &&
+                here.headp1.CanPassThrough() &&
+                !cache.Get(pos + Position(0, 3, 0)).IsHazardous()
             )
             {
-                out.push_back({
-                    from.pos.first + Position(0, 1, 0),
-                    from.pos.first.y + 1.0f,
-                    TickCost::ladder_up + TickCost::jump_penalty,
-                    MovementType::Jump
-                });
+                const Landing landing = StandIn(cache, pos + Position(0, 1, 0));
+                out.push_back({ landing.block, landing.feet_y, TickCost::ladder_up + TickCost::jump_penalty, MovementType::ClimbUp });
             }
 
-            // ?
-            // x
-            //
-            // -
-            // ?
-            // ?
-            if (!vertical_surroundings[2].IsSolid() &&
-                vertical_surroundings[3].IsClimbable()
-            )
+            // Climb down
+            if (!here.feet.IsSolid() && here.feetm1.IsClimbable())
             {
-                out.push_back({
-                    from.pos.first + Position(0, -1, 0),
-                    from.pos.first.y - 1.0f,
-                    TickCost::ladder_down,
-                    MovementType::ClimbDown
-                });
+                const Landing landing = StandIn(cache, pos + Position(0, -1, 0));
+                out.push_back({ landing.block, landing.feet_y, TickCost::ladder_down, MovementType::ClimbDown });
             }
 
-            // ?
-            // x
-            //
-            // -
-            //
-            // o
-            if (!vertical_surroundings[2].IsSolid() &&
-                 vertical_surroundings[3].IsClimbable() &&
-                 vertical_surroundings[4].IsEmpty() &&
-                !vertical_surroundings[5].IsEmpty()&&
-                !vertical_surroundings[5].IsHazardous()
-            )
+            // Fall out of the bottom of the climbable we are in
+            if (here.feet.IsClimbable() && here.feetm1.IsEmpty())
             {
-                const bool above_block = vertical_surroundings[5].IsClimbable() || vertical_surroundings[5].GetHeight() + 1e-3f > from.pos.first.y - 2;
-                out.push_back({
-                    from.pos.first + Position(0, -3 + 1 * above_block, 0),
-                    above_block ? std::max(from.pos.first.y - 2.0f, vertical_surroundings[5].GetHeight()) : vertical_surroundings[5].GetHeight(),
-                    TickCost::FallTicks(3 - above_block),
-                    MovementType::ClimbDown
-                });
-            }
-
-
-
-            // ?
-            // x
-            // ^
-            //
-            //
-            // o
-            if ( vertical_surroundings[2].IsClimbable() &&
-                 vertical_surroundings[3].IsEmpty() &&
-                 vertical_surroundings[4].IsEmpty() &&
-                !vertical_surroundings[5].IsEmpty() &&
-                !vertical_surroundings[5].IsHazardous()
-            )
-            {
-                const bool above_block = vertical_surroundings[5].IsClimbable() || vertical_surroundings[5].GetHeight() + 1e-3f > from.pos.first.y - 2;
-                out.push_back({
-                    from.pos.first + Position(0,  -3 + 1 * above_block, 0),
-                    above_block ? std::max(from.pos.first.y - 2.0f, vertical_surroundings[5].GetHeight()) : vertical_surroundings[5].GetHeight(),
-                    TickCost::FallTicks(3 - above_block),
-                    MovementType::ClimbDown
-                });
-            }
-
-
-            // ?
-            // x
-            //
-            // -
-            //
-            //
-            // Special case here, we can drop down
-            // if there is a climbable at the bottom
-            if (!vertical_surroundings[2].IsSolid() &&
-                 vertical_surroundings[3].IsClimbable() &&
-                 vertical_surroundings[4].IsEmpty() &&
-                 vertical_surroundings[5].IsEmpty()
-            )
-            {
-                for (int y = -4; from.pos.first.y + y >= min_y; --y)
+                const std::optional<Landing> landing = Fall(cache, pos + Position(0, -2, 0), pos.y, min_y, take_damage);
+                if (landing.has_value())
                 {
-                    const PathfindingBlockstate& landing_block = cache.Get(from.pos.first + Position(0, y, 0));
-
-                    if (landing_block.GetBlockstate() != nullptr && ((landing_block.IsSolid() && !landing_block.IsClimbable()) || (take_damage && landing_block.IsHazardous())))
-                    {
-                        break;
-                    }
-
-                    if (landing_block.IsClimbable())
-                    {
-                        out.push_back({
-                            from.pos.first + Position(0,  y + 1, 0),
-                            from.pos.first.y + y + 1.0f,
-                            TickCost::FallTicks(std::abs(y + 1)),
-                            MovementType::ClimbDown
-                        });
-
-                        break;
-                    }
+                    out.push_back({ landing.value().block, landing.value().feet_y, TickCost::FallTicks(pos.y - landing.value().block.y), MovementType::Drop });
                 }
             }
         }
 
         void HorizontalMoves(
-            const PathNode& from, const Position& next,
-            const std::array<PathfindingBlockstate, 6>& vertical_surroundings,
-            const std::array<PathfindingBlockstate, 12>& horizontal_surroundings,
-            const bool can_jump,
-            const float step_height,
+            const PathNode& from, const Position& next_pos,
+            const ContextColumn& here, const ContextColumn& next,
+            const bool on_ground, const bool can_jump, const float step_height,
             BlockCache& cache,
-            const int min_y,
-            const bool take_damage,
+            const int min_y, const bool take_damage,
             std::vector<Candidate>& out
         )
         {
-            // ?  ?  ?
-            // x  -  ?
-            // x  -  ?
-            //--- o  ?
-            //    ?  ?
-            //    ?  ?
-            if (!horizontal_surroundings[1].IsSolid() &&
-                !horizontal_surroundings[1].IsHazardous() &&
-                !horizontal_surroundings[2].IsSolid() &&
-                !horizontal_surroundings[2].IsHazardous() &&
-                !horizontal_surroundings[3].IsEmpty() &&
-                !horizontal_surroundings[3].IsHazardous() &&
-                ( vertical_surroundings[2].IsSolid() ||   // We can't go from above a fluid to above
-                 !horizontal_surroundings[3].IsFluid() || // another one to avoid "walking on water"
-                 !vertical_surroundings[3].IsFluid() ||   // except if one or both "leg level" blocks
-                  horizontal_surroundings[2].IsFluid() || // are also fluids
-                  vertical_surroundings[2].IsFluid())
+            const int y = from.pos.first.y;
+            const float feet_y = from.pos.second;
+            // true if we can go higher on the next column
+            const bool room_above = here.headp1.CanPassThrough() && here.head.IsEmpty() && next.headp1.CanPassThrough();
+
+            // Jump on a partial block or in a climbable at head height
+            // If we are on a high partial block and we jump on a
+            // partial block we need one extra context head block
+            const bool onto_top = next.head.GetHeight() + 1e-3f > y + 2;
+            if (can_jump && room_above &&
+                next.head.CanLandOn() &&
+                next.head.GetHeight() - feet_y < 1.25f &&
+                (!onto_top ||
+                    (
+                        cache.Get(from.pos.first + Position(0, 3, 0)).CanPassThrough() &&
+                        cache.Get(next_pos + Position(0, 3, 0)).CanPassThrough()
+                    )
+                ) &&
+                // in the middle of a climbable, lava above the head could be dangerous (TODO: magma block would be fine though)
+                (!next.head.IsClimbable() || !cache.Get(next_pos + Position(0, 3, 0)).IsHazardous())
             )
             {
-                const bool above_block = horizontal_surroundings[2].IsClimbable() || horizontal_surroundings[3].IsClimbable() || horizontal_surroundings[3].GetHeight() + 1e-3f > from.pos.first.y;
+                const Landing landing = LandOn(cache, next_pos + Position(0, 1, 0));
                 out.push_back({
-                    next + Position(0, -1 + 1 * above_block, 0),
-                    above_block ? std::max(static_cast<float>(next.y), horizontal_surroundings[3].GetHeight()) : std::max(horizontal_surroundings[3].GetHeight(), horizontal_surroundings[4].GetHeight()),
-                    above_block ? TickCost::walk : TickCost::walk_off + TickCost::FallTicks(1),
-                    above_block ? MovementType::Walk : MovementType::Drop
-                });
-            }
-
-
-            // -  -  ?
-            // x  o  ?
-            // x  ?  ?
-            //--- ?  ?
-            //    ?  ?
-            //    ?  ?
-            if (can_jump &&
-                !vertical_surroundings[0].IsSolid() &&
-                !vertical_surroundings[0].IsHazardous() &&
-                 vertical_surroundings[1].IsEmpty() &&
-                (vertical_surroundings[2].IsSolid() || !vertical_surroundings[3].IsClimbable()) &&
-                !horizontal_surroundings[0].IsSolid() &&
-                !horizontal_surroundings[0].IsHazardous() &&
-                !horizontal_surroundings[1].IsEmpty() &&
-                !horizontal_surroundings[1].IsHazardous() &&
-                 horizontal_surroundings[1].GetHeight() - from.pos.second < 1.25f
-            )
-            {
-                out.push_back({
-                    next + Position(0, 1, 0),
-                    std::max(horizontal_surroundings[1].GetHeight(), horizontal_surroundings[2].GetHeight()), // for the carpet on wall trick
+                    landing.block,
+                    landing.feet_y,
                     TickCost::jump_up + TickCost::jump_penalty,
                     MovementType::JumpMove
                 });
             }
 
-            // -  -  ?
-            // x  -  ?
-            // x  o  ?
-            //--- ?  ?
-            //    ?  ?
-            //    ?  ?
-            if ((can_jump || horizontal_surroundings[2].GetHeight() - from.pos.second < step_height) &&
-                !vertical_surroundings[0].IsSolid() &&
-                !vertical_surroundings[0].IsHazardous() &&
-                 vertical_surroundings[1].IsEmpty() &&
-                (vertical_surroundings[2].IsSolid() || (vertical_surroundings[2].IsEmpty() && vertical_surroundings[3].IsSolid())) &&
-                !horizontal_surroundings[0].IsSolid() &&
-                !horizontal_surroundings[0].IsHazardous() &&
-                !horizontal_surroundings[1].IsSolid() &&
-                !horizontal_surroundings[1].IsHazardous() &&
-                !horizontal_surroundings[2].IsEmpty() &&
-                !horizontal_surroundings[2].IsHazardous() &&
-                 horizontal_surroundings[2].GetHeight() - from.pos.second < 1.25f
+            // Step up or jump onto the block at feet height
+            const bool step = next.feet.GetHeight() - feet_y < step_height;
+            if (on_ground &&
+                (step ? here.headp1.CanPassThrough() && next.headp1.CanPassThrough() : can_jump && room_above) &&
+                next.head.CanPassThrough() &&
+                next.feet.IsSolid() &&
+                next.feet.GetHeight() - feet_y < 1.25f
             )
             {
-                const bool above_block = horizontal_surroundings[1].IsClimbable() || horizontal_surroundings[2].IsClimbable() || horizontal_surroundings[2].GetHeight() + 1e-3f > from.pos.first.y + 1;
-                const bool needs_jump = horizontal_surroundings[1].IsClimbable() || horizontal_surroundings[2].IsClimbable() || horizontal_surroundings[2].GetHeight() - vertical_surroundings[2].GetHeight() > 0.5;
+                const Landing landing = LandOn(cache, next_pos);
+                const bool needs_jump = next.feet.GetHeight() - here.feet.GetHeight() > 0.5f;
                 out.push_back({
-                    next + Position(0, 1 * above_block, 0),
-                    above_block ? std::max(from.pos.first.y + 1.0f, horizontal_surroundings[2].GetHeight()) : std::max(horizontal_surroundings[2].GetHeight(), horizontal_surroundings[3].GetHeight()),
-                    needs_jump ? TickCost::jump_up + TickCost::jump_penalty : TickCost::walk,
+                    landing.block,
+                    landing.feet_y,
+                    needs_jump ? TickCost::jump_up + TickCost::jump_penalty : (next.head.IsFluid() ? TickCost::water_walk : TickCost::walk),
                     needs_jump ? MovementType::JumpMove : MovementType::Walk
                 });
             }
 
-            // ?  ?  ?
-            // x  -  ?
-            // x     ?
-            //---    ?
-            //    o  ?
-            //    ?  ?
-            if (!horizontal_surroundings[1].IsSolid() &&
-                !horizontal_surroundings[1].IsHazardous() &&
-                 horizontal_surroundings[2].IsEmpty() &&
-                 horizontal_surroundings[3].IsEmpty() &&
-                !horizontal_surroundings[4].IsEmpty() &&
-                !horizontal_surroundings[4].IsHazardous()
+            // Leave the fluid/climbable we are in to stand on the block at feet height
+            if (here.feet.IsClimbable() &&
+                here.head.CanPassThrough() &&
+                here.headp1.CanPassThrough() &&
+                next.headp1.CanPassThrough() &&
+                next.head.CanPassThrough() &&
+                next.feet.IsSolid() &&
+                next.feet.GetHeight() < y + 1 + 1e-3f
             )
             {
-                const bool above_block = horizontal_surroundings[4].IsClimbable() || horizontal_surroundings[4].GetHeight() + 1e-3f > from.pos.first.y - 1;
+                const Landing landing = LandOn(cache, next_pos);
                 out.push_back({
-                    next + Position(0, -2 + 1 * above_block, 0),
-                    above_block ? std::max(from.pos.first.y - 1.0f, horizontal_surroundings[4].GetHeight()) : std::max(horizontal_surroundings[4].GetHeight(), horizontal_surroundings[5].GetHeight()),
-                    TickCost::walk_off + TickCost::FallTicks(2 - above_block),
-                    MovementType::Drop
+                    landing.block,
+                    landing.feet_y,
+                    TickCost::ladder_up * std::max(0.0f, landing.feet_y - feet_y) + TickCost::walk,
+                    MovementType::ClimbOut
                 });
             }
 
-            // ?  ?  ?
-            // x  -  ?
-            // x     ?
-            //---    ?
-            //       ?
-            //    o  ?
-            if (!horizontal_surroundings[1].IsSolid() &&
-                !horizontal_surroundings[1].IsHazardous() &&
-                 horizontal_surroundings[2].IsEmpty() &&
-                 horizontal_surroundings[3].IsEmpty() &&
-                 horizontal_surroundings[4].IsEmpty() &&
-                !horizontal_surroundings[5].IsEmpty() &&
-                !horizontal_surroundings[5].IsHazardous()
+            // Walk to the next column, down in a partial block or in a fluid/climbable
+            if (next.head.CanPassThrough() &&
+                next.feet.CanPassThrough() &&
+                (next.feetm1.CanLandOn() || (next.feet.IsClimbable() && next.feetm1.IsEmpty())) &&
+                // in the middle of a fluid/climbable, lava above the head could be dangerous
+                (!next.feet.IsClimbable() || next.feetm1.IsSolid() || !next.headp1.IsHazardous())
             )
             {
-                const bool above_block = horizontal_surroundings[5].IsClimbable() || horizontal_surroundings[5].GetHeight() + 1e-3f > from.pos.first.y - 2;
+                // If there is nothing to hold on to at feet height, we end up on/in the block below
+                const Landing landing = next.feet.IsClimbable() && !next.feetm1.IsSolid() ? StandIn(cache, next_pos) : LandOn(cache, next_pos + Position(0, -1, 0));
+                const bool drop = landing.block.y < y;
                 out.push_back({
-                    next + Position(0, -3 + 1 * above_block, 0),
-                    above_block ? std::max(from.pos.first.y - 2.0f, horizontal_surroundings[5].GetHeight()) : horizontal_surroundings[5].GetHeight(), // no carpet on wall check here as we don't have the block below
-                    TickCost::walk_off + TickCost::FallTicks(3 - above_block),
-                    MovementType::Drop
+                    landing.block,
+                    landing.feet_y,
+                    drop ? TickCost::walk_off + TickCost::FallTicks(1) : (next.feet.IsFluid() ? TickCost::water_walk : TickCost::walk),
+                    drop ? MovementType::Drop : MovementType::Walk
                 });
             }
 
-            // ?  ?  ?
-            // x  -  ?
-            // x     ?
-            //---    ?
-            //       ?
-            //       ?
-            // Special case here, we can drop down
-            // if there is a climbable at the bottom
-            if (!horizontal_surroundings[1].IsSolid() &&
-                !horizontal_surroundings[1].IsHazardous() &&
-                 horizontal_surroundings[2].IsEmpty() &&
-                 horizontal_surroundings[3].IsEmpty() &&
-                 horizontal_surroundings[4].IsEmpty() &&
-                 horizontal_surroundings[5].IsEmpty()
+            // Walk off the edge and drop
+            if (next.head.CanPassThrough() &&
+                next.feet.IsEmpty() &&
+                next.feetm1.IsEmpty()
             )
             {
-                for (int y = -4; next.y + y >= min_y; --y)
+                const std::optional<Landing> landing = Fall(cache, next_pos + Position(0, -2, 0), y, min_y, take_damage);
+                if (landing.has_value())
                 {
-                    const PathfindingBlockstate& landing_block = cache.Get(next + Position(0, y, 0));
-
-                    if (landing_block.GetBlockstate() != nullptr && ((landing_block.IsSolid() && !landing_block.IsClimbable()) || (take_damage && landing_block.IsHazardous())))
-                    {
-                        break;
-                    }
-
-                    if (landing_block.IsClimbable())
-                    {
-                        out.push_back({
-                            next + Position(0, y + 1, 0),
-                            next.y + y + 1.0f,
-                            TickCost::walk_off + TickCost::FallTicks(std::abs(y + 1)),
-                            MovementType::Drop
-                        });
-                        break;
-                    }
+                    out.push_back({
+                        landing.value().block,
+                        landing.value().feet_y,
+                        TickCost::walk_off + TickCost::FallTicks(y - landing.value().block.y),
+                        MovementType::Drop
+                    });
                 }
             }
         }
 
         void GapJumps(
-            const PathNode& from,
-            const Position& next_next,
-            const std::array<PathfindingBlockstate, 12>& horizontal_surroundings,
+            const PathNode& from, const Position& next_next_pos,
+            const ContextColumn& here, const ContextColumn& next,
+            BlockCache& cache,
+            const int min_y, const bool take_damage,
             std::vector<Candidate>& out
         )
         {
-            // -  -  -
-            // x     o
-            // x     ?
-            //--- ?  ?
-            //    ?  ?
-            //    ?  ?
-            if (!horizontal_surroundings[7].IsEmpty() &&
-                !horizontal_surroundings[7].IsHazardous() &&
-                 horizontal_surroundings[7].GetHeight() - from.pos.second < 1.25f
+            const int y = from.pos.first.y;
+            const float feet_y = from.pos.second;
+
+            // We need room for the head and in the next column
+            if (!here.headp1.CanPassThrough() ||
+                !here.head.CanPassThrough() ||
+                !next.headp1.CanPassThrough() ||
+                !next.head.CanPassThrough() ||
+                !next.feet.CanPassThrough()
             )
             {
-                out.push_back({
-                    next_next + Position(0, 1, 0),
-                    std::max(horizontal_surroundings[7].GetHeight(), horizontal_surroundings[8].GetHeight()), // for the carpet on wall trick
-                    TickCost::jump_penalty + 2.0f * TickCost::walk,
-                    MovementType::GapJump
-                });
+                return;
             }
 
-            // -  -  -
-            // x
-            // x     o
-            //--- ?  ?
-            //    ?  ?
-            //    ?  ?
-            if ( horizontal_surroundings[7].IsEmpty() &&
-                !horizontal_surroundings[8].IsEmpty() &&
-                !horizontal_surroundings[8].IsHazardous() &&
-                 horizontal_surroundings[8].GetHeight() - from.pos.second < 1.25f
+            // The next column can be walked on, no need to jump above it
+            if (next.head.IsEmpty() &&
+                next.feet.IsEmpty() &&
+                next.feetm1.IsSolid() &&
+                next.feetm1.GetHeight() + 1e-3f >= feet_y
             )
             {
-                const bool above_block = horizontal_surroundings[8].IsClimbable() || horizontal_surroundings[8].GetHeight() + 1e-3f > from.pos.first.y + 1;
-                out.push_back({
-                    next_next + Position(0, 1 * above_block, 0),
-                    above_block ? std::max(from.pos.first.y + 1.0f, horizontal_surroundings[8].GetHeight()) : std::max(horizontal_surroundings[8].GetHeight(), horizontal_surroundings[9].GetHeight()),
-                    TickCost::jump_penalty + 2.0f * TickCost::walk,
-                    MovementType::GapJump
-                });
+                return;
             }
 
-            // -  -  -
-            // x
-            // x
-            //--- ?  o
-            //    ?  ?
-            //    ?  ?
-            if ( horizontal_surroundings[7].IsEmpty() &&
-                 horizontal_surroundings[8].IsEmpty() &&
-                !horizontal_surroundings[9].IsEmpty() &&
-                !horizontal_surroundings[9].IsHazardous()
-            )
+            const ContextColumn next_next(cache, next_next_pos);
+            if (!next_next.headp1.CanPassThrough())
             {
-                const bool above_block = horizontal_surroundings[9].IsClimbable() || horizontal_surroundings[9].GetHeight() + 1e-3f > from.pos.first.y;
-                out.push_back({
-                    next_next + Position(0, -1 + 1 * above_block, 0),
-                    above_block ? std::max(static_cast<float>(from.pos.first.y), horizontal_surroundings[9].GetHeight()) : std::max(horizontal_surroundings[9].GetHeight(), horizontal_surroundings[10].GetHeight()),
-                    TickCost::jump_penalty + 2.0f * TickCost::walk + TickCost::FallTicks(1 - above_block),
-                    MovementType::GapJump
-                });
+                return;
             }
 
-            // -  -  -
-            // x
-            // x
-            //--- ?
-            //    ?  o
-            //    ?  ?
-            if ( horizontal_surroundings[7].IsEmpty() &&
-                 horizontal_surroundings[8].IsEmpty() &&
-                 horizontal_surroundings[9].IsEmpty() &&
-                !horizontal_surroundings[10].IsEmpty() &&
-                !horizontal_surroundings[10].IsHazardous()
-            )
+            if (!next_next.head.IsEmpty())
             {
-                const bool above_block = horizontal_surroundings[10].IsClimbable() || horizontal_surroundings[10].GetHeight() + 1e-3f > from.pos.first.y - 1;
-                out.push_back({
-                    next_next + Position(0, -2 + 1 * above_block, 0),
-                    above_block ? std::max(from.pos.first.y - 1.0f, horizontal_surroundings[10].GetHeight()) : std::max(horizontal_surroundings[10].GetHeight(), horizontal_surroundings[11].GetHeight()),
-                    TickCost::jump_penalty + 2.0f * TickCost::walk + TickCost::FallTicks(2 - above_block),
-                    MovementType::GapJump
-                });
+                // Land in a partial block or in a climbable at head height
+                if (next_next.head.CanLandOn() &&
+                    next_next.head.GetHeight() - feet_y < 1.25f &&
+                    next_next.head.GetHeight() + 1e-3f <= y + 2 && // the partial block case, would require extra head context, just skip it for now
+                    // in the middle of a climbable, lava above the head could be dangerous (TODO: magma block would be fine though)
+                    (!next_next.head.IsClimbable() || !cache.Get(next_next_pos + Position(0, 3, 0)).IsHazardous())
+                )
+                {
+                    const Landing landing = StandIn(cache, next_next_pos + Position(0, 1, 0));
+                    out.push_back({
+                        landing.block,
+                        landing.feet_y,
+                        TickCost::jump_penalty + 2.0f * TickCost::walk,
+                        MovementType::GapJump
+                    });
+                }
             }
-
-            // -  -  -
-            // x
-            // x
-            //--- ?
-            //    ?
-            //    ?  o
-            if ( horizontal_surroundings[7].IsEmpty() &&
-                 horizontal_surroundings[8].IsEmpty() &&
-                 horizontal_surroundings[9].IsEmpty() &&
-                 horizontal_surroundings[10].IsEmpty() &&
-                !horizontal_surroundings[11].IsEmpty() &&
-                !horizontal_surroundings[11].IsHazardous()
-            )
+            // Land on the block at feet height
+            else if (!next_next.feet.IsEmpty())
             {
-                const bool above_block = horizontal_surroundings[11].IsClimbable() || horizontal_surroundings[11].GetHeight() + 1e-3f > from.pos.first.y - 2;
-                out.push_back({
-                    next_next + Position(0, -3 + 1 * above_block, 0),
-                    above_block ? std::max(from.pos.first.y - 2.0f, horizontal_surroundings[11].GetHeight()) : horizontal_surroundings[11].GetHeight(),
-                    TickCost::jump_penalty + 2.0f * TickCost::walk + TickCost::FallTicks(3 - above_block),
-                    MovementType::GapJump
-                });
+                if (next_next.feet.CanLandOn() && next_next.feet.GetHeight() - feet_y < 1.25f)
+                {
+                    const Landing landing = LandOn(cache, next_next_pos);
+                    out.push_back({
+                        landing.block,
+                        landing.feet_y,
+                        TickCost::jump_penalty + 2.0f * TickCost::walk,
+                        MovementType::GapJump
+                    });
+                }
+            }
+            // Fall down
+            else
+            {
+                // + 1 as the fall starts from the top of the jump
+                const std::optional<Landing> landing = Fall(cache, next_next_pos + Position(0, -1, 0), y + 1, min_y, take_damage);
+                if (landing.has_value())
+                {
+                    out.push_back({
+                        landing.value().block,
+                        landing.value().feet_y,
+                        TickCost::jump_penalty + 2.0f * TickCost::walk + TickCost::FallTicks(y - landing.value().block.y),
+                        MovementType::GapJump
+                    });
+                }
             }
         }
-
     }
 
     std::vector<PathStep> FindPath(
@@ -675,6 +482,7 @@ namespace Botcraft
     {
         constexpr int budget_visit = 15000;
 
+        const int min_y = world->GetMinY();
         const std::array<Position, 4> neighbour_offsets = { Position(1, 0, 0), Position(-1, 0, 0), Position(0, 0, 1), Position(0, 0, -1) };
         std::priority_queue<PathNode, std::vector<PathNode>, std::greater<PathNode> > nodes_to_explore;
         std::unordered_map<std::pair<Position, float>, CameFrom, PosFloatPairHash> came_from;
@@ -695,25 +503,10 @@ namespace Botcraft
             return TickCost::TickHeuristic(dx, dy, dz) * static_cast<float>(std::max(0, d - dist_tolerance)) / static_cast<float>(d);
         };
 
-        auto add_node_if_better = [&](const std::pair<Position, float>& new_pos, const float new_cost, const MovementType movement_type, const PathNode& from) {
-            auto it = came_from.find(new_pos);
-            if (it == came_from.end() || new_cost < it->second.cost)
-            {
-                nodes_to_explore.emplace(PathNode(new_pos, new_cost + heuristic(new_pos.first)));
-                came_from[new_pos] = { from.pos, movement_type, new_cost };
-            }
-        };
-
         BlockCache cache(*world, take_damage);
 
-        nodes_to_explore.emplace(PathNode({ start, cache.Get(start).GetHeight() }, 0.0f));
+        nodes_to_explore.emplace(PathNode({ start, StandIn(cache, start).feet_y }, 0.0f));
         came_from[nodes_to_explore.top().pos] = { nodes_to_explore.top().pos, MovementType::Walk, 0.0f }; // start node, dummy movement
-
-        auto is_suitable = [&](const Position& p) {
-            const int d_xz = std::abs(p.x - end.x) + std::abs(p.z - end.z);
-            const int d = d_xz + std::abs(p.y - end.y);
-            return d <= dist_tolerance && d >= min_end_dist && d_xz >= min_end_dist_xz;
-        };
 
         std::vector<Candidate> candidates;
         std::optional<std::pair<Position, float>> found;
@@ -730,7 +523,10 @@ namespace Botcraft
                 continue;
             }
 
-            if (is_suitable(current_node.pos.first))
+            // Close enough to the goal
+            const int d_xz = std::abs(current_node.pos.first.x - end.x) + std::abs(current_node.pos.first.z - end.z);
+            const int d = d_xz + std::abs(current_node.pos.first.y - end.y);
+            if (d <= dist_tolerance && d >= min_end_dist && d_xz >= min_end_dist_xz)
             {
                 found = current_node.pos;
                 break;
@@ -745,31 +541,17 @@ namespace Botcraft
             candidates.clear();
 
             // Get the state around the player in the given location
-            std::array<PathfindingBlockstate, 6> vertical_surroundings;
-
-            // Assuming the player is standing on 3 (feeet on 2 and head on 1)
-            // 0
-            // 1
-            // 2
-            // 3
-            // 4
-            // 5
-            for (int i = 0; i < 6; ++i)
-            {
-                vertical_surroundings[i] = cache.Get(current_node.pos.first + Position(0, 2 - i, 0));
-            }
-
-            const bool can_jump =
-                vertical_surroundings[2].GetBlockstate() != nullptr &&
-                vertical_surroundings[2].GetBlockstate()->CanJumpWhenFeetInside();
+            const ContextColumn here(cache, current_node.pos.first);
+            const bool on_ground = here.feet.IsSolid() || (here.feet.IsEmpty() && here.feetm1.IsSolid());
+            const bool can_jump = on_ground && here.feet.GetBlockstate() != nullptr && here.feet.GetBlockstate()->CanJumpWhenFeetInside();
 
             // Check all possible vertical moves
             VerticalMoves(
                 current_node,
-                vertical_surroundings,
+                here,
                 can_jump,
                 cache,
-                world->GetMinY(),
+                min_y,
                 take_damage,
                 candidates
             );
@@ -778,76 +560,39 @@ namespace Botcraft
             for (const Position& offset : neighbour_offsets)
             {
                 const Position next_location = current_node.pos.first + offset;
-                const Position next_next_location = next_location + offset;
-
-                // Get the state around the player in the given direction
-                std::array<PathfindingBlockstate, 12> horizontal_surroundings;
-
-                // Assuming the player is standing on v3 (feeet on v2 and head on v1)
-                // v0   0   6 --> ?  ?  ?
-                // v1   1   7 --> x  ?  ?
-                // v2   2   8 --> x  ?  ?
-                // v3   3   9 --> ?  ?  ?
-                // v4   4  10 --> ?  ?  ?
-                // v5   5  11 --> ?  ?  ?
-                for (int i = 0; i < 6; ++i)
-                {
-                    horizontal_surroundings[i] = cache.Get(next_location + Position(0, 2 - i, 0));
-                    horizontal_surroundings[i + 6] = cache.Get(next_next_location + Position(0, 2 - i, 0));
-                }
+                const ContextColumn next(cache, next_location);
 
                 HorizontalMoves(
-                    current_node,
-                    next_location,
-                    vertical_surroundings,
-                    horizontal_surroundings,
-                    can_jump,
-                    step_height,
+                    current_node, next_location,
+                    here, next,
+                    on_ground, can_jump, step_height,
                     cache,
-                    world->GetMinY(),
-                    take_damage,
+                    min_y, take_damage,
                     candidates
                 );
 
-                // If we can't make jumps, don't bother explore the big jump cases
-                if (!allow_jump ||
-                    !can_jump ||
-                    vertical_surroundings[0].IsSolid() ||          // Block above
-                    vertical_surroundings[0].IsHazardous() ||      // Block above
-                    vertical_surroundings[1].IsSolid() ||          // Block above
-                    vertical_surroundings[1].IsHazardous() ||      // Block above
-                    (!vertical_surroundings[2].IsSolid() &&        // "Walking" on fluid
-                      vertical_surroundings[3].IsFluid()) ||
-                    (!vertical_surroundings[2].IsSolid() &&        // Feet on nothing (inside climbable)
-                      vertical_surroundings[3].IsEmpty()) ||
-                    horizontal_surroundings[0].IsSolid() ||        // Block above next column
-                    horizontal_surroundings[0].IsHazardous() ||    // Hazard above next column
-                    horizontal_surroundings[1].IsSolid() ||        // Non empty block in next column, can't jump through it
-                    horizontal_surroundings[1].IsHazardous() ||    // Non empty block in next column, can't jump through it
-                    horizontal_surroundings[2].IsSolid() ||        // Non empty block in next column, can't jump through it
-                    horizontal_surroundings[2].IsHazardous() ||    // Non empty block in next column, can't jump through it
-                    (horizontal_surroundings[1].IsEmpty() &&       // Next column is plain ground at our height: walking there
-                     horizontal_surroundings[2].IsEmpty() &&       // then moving on reaches everything the big jump can
-                     horizontal_surroundings[3].IsSolid() &&
-                     horizontal_surroundings[3].GetHeight() + 1e-3f >= current_node.pos.second) ||
-                    horizontal_surroundings[6].IsSolid() ||        // Block above nextnext column
-                    horizontal_surroundings[6].IsHazardous()       // Hazard above nextnext column
-                )
+                if (allow_jump && can_jump)
                 {
-                    continue;
+                    GapJumps(
+                        current_node, next_location + offset,
+                        here, next,
+                        cache,
+                        min_y, take_damage,
+                        candidates
+                    );
                 }
-
-                GapJumps(
-                    current_node,
-                    next_next_location,
-                    horizontal_surroundings,
-                    candidates
-                );                
-            } // neighbour loop
+            }
 
             for (const Candidate& c : candidates)
             {
-                add_node_if_better({ c.block, c.feet_y }, current_cost + c.cost, c.movement_type, current_node);
+                const std::pair<Position, float> new_pos = { c.block, c.feet_y };
+                const float new_cost = current_cost + c.cost;
+                const auto it = came_from.find(new_pos);
+                if (it == came_from.end() || new_cost < it->second.cost)
+                {
+                    nodes_to_explore.emplace(PathNode(new_pos, new_cost + heuristic(new_pos.first)));
+                    came_from[new_pos] = { current_node.pos, c.movement_type, new_cost };
+                }
             }
         }
 
@@ -885,302 +630,18 @@ namespace Botcraft
         return std::vector<PathStep>(output_deque.begin(), output_deque.end());
     }
 
+    namespace
+    {
 #if PROTOCOL_VERSION < 767 /* < 1.21 */
-    // a75f87e0-0583-435b-847a-cf0c18ede2d1
-    static constexpr std::array<unsigned char, 16> botcraft_pathfinding_speed_key= { 0xA7, 0x5F, 0x87, 0xE0, 0x05, 0x83, 0x43, 0x5B, 0x84, 0x7A, 0xCF, 0x0C, 0x18, 0xED, 0xE2, 0xD1 };
+        // a75f87e0-0583-435b-847a-cf0c18ede2d1
+        static constexpr std::array<unsigned char, 16> botcraft_pathfinding_speed_key = { 0xA7, 0x5F, 0x87, 0xE0, 0x05, 0x83, 0x43, 0x5B, 0x84, 0x7A, 0xCF, 0x0C, 0x18, 0xED, 0xE2, 0xD1 };
 #else
-    static const std::string botcraft_pathfinding_speed_key = "botcraft:speed";
+        static const std::string botcraft_pathfinding_speed_key = "botcraft:speed";
 #endif
 
-    bool Move(BehaviourClient& client, std::shared_ptr<LocalPlayer>& local_player, const PathStep& step, const float speed_factor, const bool sprint)
-    {
-        const Vector3<double> target_position(step.block.x + 0.5, step.feet_y, step.block.z + 0.5);
-        const Position target_block = target_position.ToBlockPos();
-        const Vector3<double> look_at_target = target_position + Vector3<double>(0.0, local_player->GetEyeHeight(), 0.0);
-        const Vector3<double> motion_vector = target_position - local_player->GetPosition();
-        const double half_player_width = 0.5 * local_player->GetWidth();
-        const Vector3<double> horizontal_target_position(target_position.x, 0.0, target_position.z);
-        const double ms_per_tick = client.GetPhysicsManager()->GetMsPerTick();
+        bool Move(BehaviourClient& client, std::shared_ptr<LocalPlayer>& local_player, const PathStep& step, const bool sprint);
 
-        std::shared_ptr<World> world = client.GetWorld();
-
-        if (speed_factor != 1.0f)
-        {
-            local_player->SetAttributeModifier(
-                EntityAttribute::Type::MovementSpeed,
-                botcraft_pathfinding_speed_key,
-                EntityAttribute::Modifier{
-                    speed_factor - 1.0f, // -1 as MultiplyTotal will multiply by (1.0 + x)
-                    EntityAttribute::Modifier::Operation::MultiplyTotal
-                });
-        }
-        Utilities::OnEndScope botcraft_speed_modifier_remover([&]() {
-            local_player->RemoveAttributeModifier(EntityAttribute::Type::MovementSpeed, botcraft_pathfinding_speed_key);
-        });
-
-        local_player->LookAt(look_at_target, true);
-
-        // Move horizontally (with a jump if necessary)
-        if (std::abs(motion_vector.x) > 0.5 || std::abs(motion_vector.z) > 0.5)
-        {
-            // If we need to jump
-            if (step.movement_type == MovementType::JumpMove || step.movement_type == MovementType::GapJump)
-            {
-                // If not a jump above a gap, wait until reaching the next Y value before moving X/Z
-                if (step.movement_type == MovementType::JumpMove)
-                {
-                    local_player->SetInputsJump(true);
-
-                    if (!Utilities::YieldForCondition([&]() -> bool
-                        {
-                            return local_player->GetY() >= target_block.y;
-                        }, client, 40.0 * ms_per_tick))
-                    {
-                        return false;
-                    }
-                }
-                // It's a long jump above a gap
-                else
-                {
-                    const Vector3<double> current_block_center_xz(
-                        std::floor(local_player->GetX()) + 0.5,
-                        0.0,
-                        std::floor(local_player->GetZ()) + 0.5
-                    );
-                    // Start to move forward to have speed before jumping
-                    if (!Utilities::YieldForCondition([&]() -> bool
-                        {
-                            if (local_player->GetDirtyInputs())
-                            {
-                                return false;
-                            }
-
-                            // We need to add the forward input even for the tick we do the jump
-                            local_player->LookAt(look_at_target, false);
-                            local_player->SetInputsForward(1.0);
-                            local_player->SetInputsSprint(sprint);
-
-                            if (Vector3<double>(local_player->GetX(), 0.0, local_player->GetZ()).SqrDist(current_block_center_xz) > half_player_width * half_player_width)
-                            {
-                                // Then jump
-                                local_player->SetInputsJump(true);
-                                return true;
-                            }
-
-                            return false;
-                        }, client, 20.0 * ms_per_tick))
-                    {
-                        return false;
-                    }
-                }
-            }
-            // Move forward to the right X/Z location
-            if (!Utilities::YieldForCondition([&]() -> bool
-                {
-                    if (local_player->GetDirtyInputs())
-                    {
-                        return false;
-                    }
-
-                    const Vector3<double> current_pos = local_player->GetPosition();
-                    const Vector3<double> current_motion_vector = target_position - current_pos;
-                    // If we moved past the target (dot product between initial and current motion vector < 0 ) or we're close enough
-                    if ((current_motion_vector.x * motion_vector.x + current_motion_vector.z * motion_vector.z) < 0.0 ||
-                        Vector3<double>(current_pos.x, 0.0, current_pos.z).SqrDist(horizontal_target_position) < (0.5 - half_player_width) * (0.5 - half_player_width))
-                    {
-                        return true;
-                    }
-
-                    local_player->LookAt(look_at_target, false);
-                    const Vector3<double> speed = local_player->GetSpeed();
-                    double forward = 1.0;
-                    // If we need to fall, stop accelerating to prevent "overshooting" and potentially
-                    // hit some block on the bottom or on the side of the dropshoot
-                    if (motion_vector.y < -0.5 &&
-                        static_cast<int>(std::floor(current_pos.x)) == target_block.x &&
-                        static_cast<int>(std::floor(current_pos.z)) == target_block.z)
-                    {
-                        if (std::max(std::abs(speed.x), std::abs(speed.z)) > 0.12) // 0.12 because I needed a value so why not
-                        {
-                            forward = -1.0;
-                        }
-                        else if (std::max(std::abs(speed.x), std::abs(speed.z)) > 0.06)
-                        {
-                            forward = 0.0;
-                        }
-                    }
-                    local_player->SetInputsForward(forward);
-                    local_player->SetInputsSprint(sprint && (forward == 1.0));
-
-                    return false;
-                }, client, (std::abs(motion_vector.x) + std::abs(motion_vector.z) + (motion_vector.y < -0.5)) * 20.0 * ms_per_tick))
-            {
-                return false;
-            }
-        }
-
-        // If we need to go down, let the gravity do it's job, unless we are in a scaffholding or water,
-        // in which case we need to press sneak to go down. If free falling in air, press sneak to catch
-        // climbable at the bottom, preventing fall damage
-        if (local_player->GetY() > target_position.y && !Utilities::YieldForCondition([&]() -> bool
-            {
-                // Previous inputs have not been processed by physics thread yet
-                if (local_player->GetDirtyInputs())
-                {
-                    return false;
-                }
-
-                if (static_cast<int>(std::floor(local_player->GetY())) <= target_block.y &&
-                    (local_player->GetOnGround() || local_player->IsClimbing() || local_player->IsInFluid()))
-                {
-                    return true;
-                }
-
-                const Vector3<double> current_pos = local_player->GetPosition();
-                const Blockstate* feet_block = world->GetBlock(current_pos.ToBlockPos());
-                local_player->SetInputsSneak(feet_block != nullptr &&
-                    (feet_block->IsFluidOrWaterlogged() || feet_block->IsScaffolding() || (feet_block->IsAir() && motion_vector.y < -2.5)));
-                local_player->SetInputsJump(local_player->GetFlying()); // Stop flying
-
-                // If we drifted too much, adjust toward target X/Z position
-                if (Vector3<double>(current_pos.x, 0.0, current_pos.z).SqrDist(horizontal_target_position) > (0.5 - half_player_width) * (0.5 - half_player_width))
-                {
-                    local_player->LookAt(look_at_target, false);
-                    local_player->SetInputsForward(1.0);
-                }
-
-                return false;
-            }, client, 20.0 * ms_per_tick * (1 + std::abs(motion_vector.y))))
-        {
-            return false;
-        }
-
-        // We need to go up (either from ground or in a climbable/water)
-        if (local_player->GetY() < target_position.y && !Utilities::YieldForCondition([&]() -> bool
-            {
-                // Previous inputs have not been processed by physics thread yet
-                if (local_player->GetDirtyInputs())
-                {
-                    return false;
-                }
-
-                const Vector3<double> current_pos = local_player->GetPosition();
-                if (static_cast<int>(std::floor(current_pos.y)) >= target_block.y)
-                {
-                    return true;
-                }
-
-                local_player->SetInputsJump(true);
-
-                // If we drifted too much, adjust toward target X/Z position
-                if (Vector3<double>(current_pos.x, 0.0, current_pos.z).SqrDist(horizontal_target_position) > (0.5 - half_player_width) * (0.5 - half_player_width))
-                {
-                    local_player->LookAt(look_at_target, false);
-                    local_player->SetInputsForward(1.0);
-                }
-
-                return false;
-            }, client, 20.0 * ms_per_tick * (1 + std::abs(motion_vector.y))))
-        {
-            return false;
-        }
-
-        // We are in the target block, make sure we are not a bit too high
-        return Utilities::YieldForCondition([&]() -> bool
-            {
-                if (local_player->GetDirtyInputs())
-                {
-                    return false;
-                }
-
-                // One physics tick climbing down is 0.15 at most, so this should never get too low in theory
-                if (local_player->GetY() >= target_position.y && local_player->GetY() - target_position.y < 0.2)
-                {
-                    return true;
-                }
-
-                const Vector3<double> current_pos = local_player->GetPosition();
-                const Blockstate* feet_block = world->GetBlock(current_pos.ToBlockPos());
-                local_player->SetInputsSneak(feet_block != nullptr &&
-                    (feet_block->IsFluidOrWaterlogged() || feet_block->IsScaffolding() || (feet_block->IsAir() && motion_vector.y < -2.5)));
-                local_player->SetInputsJump(local_player->GetFlying()); // Stop flying
-
-                // If we drifted too much, adjust toward target X/Z position
-                if (Vector3<double>(current_pos.x, 0.0, current_pos.z).SqrDist(horizontal_target_position) > (0.5 - half_player_width) * (0.5 - half_player_width))
-                {
-                    local_player->LookAt(look_at_target, false);
-                    local_player->SetInputsForward(1.0);
-                }
-
-                return false;
-            }, client, 20.0 * ms_per_tick);
-    }
-
-    // Try to cancel speed while going toward the target position
-    void AdjustPosSpeed(BehaviourClient& client, const Vector3<double>& target)
-    {
-        std::shared_ptr<LocalPlayer> player = client.GetLocalPlayer();
-        const Vector3<double> pos = player->GetPosition();
-        const double ms_per_tick = client.GetPhysicsManager()->GetMsPerTick();
-
-        Utilities::YieldForCondition([&]() -> bool
-            {
-                if (player->GetDirtyInputs())
-                {
-                    return false;
-                }
-
-                const Vector3<double> pos = player->GetPosition();
-                const Vector3<double> speed = player->GetSpeed();
-                if (std::abs(pos.x - target.x) < 0.2 &&
-                    std::abs(pos.z - target.z) < 0.2 &&
-                    std::abs(speed.x) < 0.05 &&
-                    std::abs(speed.z) < 0.05)
-                {
-                    return true;
-                }
-
-                const float yaw_rad = player->GetYaw() * 0.01745329251994 /* PI/180 */;
-                const double cos_yaw = std::cos(yaw_rad);
-                const double sin_yaw = std::sin(yaw_rad);
-
-                // Project on forward/left axis
-                const double delta_forward = (target.z - pos.z) * cos_yaw - (target.x - pos.x) * sin_yaw;
-                const double delta_left = (target.x - pos.x) * cos_yaw + (target.z - pos.z) * sin_yaw;
-                const double speed_forward = speed.z * cos_yaw - speed.x * sin_yaw;
-                const double speed_left = speed.x * cos_yaw + speed.z * sin_yaw;
-
-                // If going too fast, reduce speed
-                if (std::abs(speed_forward) > 0.1)
-                {
-                    player->SetInputsForward(speed_forward > 0.0 ? -1.0f : 1.0f);
-                }
-                // Opposite signs or going toward the same direction but slowly
-                else if (delta_forward * speed_forward < 0.0 || std::abs(speed_forward) < 0.02)
-                {
-                    player->SetInputsForward(delta_forward > 0.0 ? 1.0f : -1.0f);
-                }
-                else
-                {
-                    player->SetInputsForward(0.0f);
-                }
-
-                // Same thing on left axis
-                if (std::abs(speed_left) > 0.1)
-                {
-                    player->SetInputsLeft(speed_left > 0.0 ? -1.0f : 1.0f);
-                }
-                else if (delta_left * speed_left < 0.0 || std::abs(speed_left) < 0.02)
-                {
-                    player->SetInputsLeft(delta_left > 0.0 ? 1.0f : -1.0f);
-                }
-                else
-                {
-                    player->SetInputsLeft(0.0f);
-                }
-
-                return false;
-            }, client, 20.0 * ms_per_tick);
+        void AdjustPosSpeed(BehaviourClient& client, const Vector3<double>& target);
     }
 
     Status GoToImpl(BehaviourClient& client, const Vector3<double>& goal, const int dist_tolerance, const int min_end_dist, const int min_end_dist_xz, const bool allow_jump, const bool sprint, float speed_factor)
@@ -1200,6 +661,10 @@ namespace Botcraft
         }
         std::shared_ptr<LocalPlayer> local_player = client.GetLocalPlayer();
         const Position goal_block = goal.ToBlockPos();
+
+        Utilities::OnEndScope botcraft_speed_modifier_remover([&]() {
+            local_player->RemoveAttributeModifier(EntityAttribute::Type::MovementSpeed, botcraft_pathfinding_speed_key);
+        });
 
         // Don't bother with pathfinding in spectator mode, directly go to the goal
         if (local_player->GetGameMode() == GameType::Spectator)
@@ -1228,20 +693,28 @@ namespace Botcraft
             }
         }
 
-        if (StopFlying(client) == Status::Failure)
-        {
-            return Status::Failure;
-        }
-
         std::shared_ptr<World> world = client.GetWorld();
 #if PROTOCOL_VERSION > 765 /* > 1.20.4 */
         const float step_height = static_cast<float>(local_player->GetAttributeStepHeightValue());
 #else
         const float step_height = 0.6f;
 #endif
+
+        // Get the position, we add 0.25 to Y in case we are at X.97 instead of X+1.
+        // Not when floating in a fluid/climbable, as the feet are around the middle of the block
+        const auto get_current_position = [&]() {
+            const bool floating = (local_player->IsInFluid() || local_player->IsClimbing()) && !local_player->GetOnGround();
+            return (local_player->GetPosition() + Vector3<double>(0.0, floating ? 0.0 : 0.25, 0.0)).ToBlockPos();
+        };
+
         Position current_position;
         do
         {
+            if (StopFlying(client) == Status::Failure)
+            {
+                return Status::Failure;
+            }
+
             // Wait until we are on the ground or climbing
             const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
             const double ms_per_tick = client.GetPhysicsManager()->GetMsPerTick();
@@ -1255,8 +728,7 @@ namespace Botcraft
                 client.Yield();
             }
 
-            // Get the position, we add 0.25 to Y in case we are at X.97 instead of X+1
-            current_position = (local_player->GetPosition() + Vector3<double>(0.0, 0.25, 0.0)).ToBlockPos();
+            current_position = get_current_position();
 
             std::vector<PathStep> path;
             const bool is_goal_loaded = world->IsLoaded(goal_block);
@@ -1341,9 +813,20 @@ namespace Botcraft
                     break;
                 }
 
-                // If something went wrong, break and
-                // replan the whole path to the goal
-                if (!Move(client, local_player, path[i], speed_factor, sprint))
+                // Set before every move (in case the server sent a replacement set of modifiers, botcraft one wouldn't be part of it so it would be removed)
+                if (speed_factor != 1.0f)
+                {
+                    local_player->SetAttributeModifier(
+                        EntityAttribute::Type::MovementSpeed,
+                        botcraft_pathfinding_speed_key,
+                        EntityAttribute::Modifier{
+                            speed_factor - 1.0f, // -1 as MultiplyTotal will multiply by (1.0 + x)
+                            EntityAttribute::Modifier::Operation::MultiplyTotal
+                        });
+                }
+
+                // If something went wrong, break and replan the whole path to the goal
+                if (!Move(client, local_player, path[i], sprint) || local_player->GetFlying())
                 {
                     break;
                 }
@@ -1351,9 +834,7 @@ namespace Botcraft
                 // next move
                 else
                 {
-                    const Vector3<double> local_player_pos = local_player->GetPosition();
-                    // Get the position, we add 0.25 to Y in case we are at X.97 instead of X+1
-                    current_position = (local_player_pos + Vector3<double>(0.0, 0.25, 0.0)).ToBlockPos();
+                    current_position = get_current_position();
                 }
             }
         } while (current_position != goal_block);
@@ -1594,5 +1075,692 @@ namespace Botcraft
         return Utilities::YieldForCondition([&] {
             return !local_player->GetDirtyInputs();
         }, client, 5.0 * ms_per_tick) ? Status::Success : Status::Failure;
+    }
+
+    namespace
+    {
+        namespace TickCost
+        {
+            float FallTicks(const int n_blocks)
+            {
+                if (n_blocks < 0)
+                {
+                    return 0.0f;
+                }
+
+                // One entry per fall height, vanilla is never higher than 384 blocks but fallback to terminal velocity if necessary
+                static constexpr std::array<float, 385> fall = []() {
+                    std::array<float, 385> table{};
+                    float v_y = -0.08f * 0.98f; // gravity * drag
+                    float fallen = 0.0f;
+                    int ticks = 0;
+                    for (int n = 1; n < static_cast<int>(std::size(table)); ++n)
+                    {
+                        while (fallen < static_cast<float>(n))
+                        {
+                            fallen -= v_y;
+                            v_y = (v_y - 0.08f) * 0.98f;
+                            ++ticks;
+                        }
+                        table[n] = static_cast<float>(ticks);
+                    }
+                    return table;
+                }();
+
+                if (n_blocks <= static_cast<int>(std::size(fall)) - 1)
+                {
+                    return fall[n_blocks];
+                }
+                // fallback to terminal velocity beyond the table
+                return fall.back() + static_cast<float>(n_blocks - static_cast<int>(std::size(fall)) + 1) / (0.08f * 0.98f / (1.0f - 0.98f));
+            }
+
+            float TickHeuristic(const int dx, const int dy, const int dz)
+            {
+                // Approximation of move up/falling down, not strictly correct; trading a bit of optimality for a lot of speed
+                return TickCost::walk * (std::abs(dx) + std::abs(dz)) + (dy > 0 ? TickCost::jump_up - TickCost::walk + TickCost::jump_penalty : -TickCost::FallTicks(2) / 2.0f) * dy;
+            }
+        }
+
+        Landing StandIn(BlockCache& cache, const Position& pos)
+        {
+            const PathfindingBlockstate& block = cache.Get(pos);
+            const PathfindingBlockstate& below = cache.Get(pos + Position(0, -1, 0));
+            if (block.IsClimbable() && below.GetHeight() + 1e-3f < pos.y)
+            {
+                return { pos, pos.y + 0.5f };
+            }
+            return { pos, std::max(block.GetHeight(), below.GetHeight()) };
+        }
+
+        Landing LandOn(BlockCache& cache, const Position& pos)
+        {
+            return StandIn(cache, cache.Get(pos).GetHeight() + 1e-3f > pos.y + 1.0f ? pos + Position(0, 1, 0) : pos);
+        }
+
+        // surface of the top of the water block
+        constexpr float water_surface_height = 8.0f / 9.0f;
+        int DiveDepth(const int n_blocks)
+        {
+            double y = n_blocks;
+            double v_y = 0.0;
+            double lowest = y;
+            while (true)
+            {
+                const bool in_fluid = y < water_surface_height;
+                if (in_fluid)
+                {
+                    // simulate jump during Move
+                    v_y += 0.04;
+                }
+                y += v_y;
+                lowest = std::min(lowest, y);
+
+                // Simulate sinking physics
+                if (!in_fluid)
+                {
+                    v_y = (v_y - 0.08) * 0.98;
+                }
+                else
+                {
+                    v_y = v_y * 0.8 - 0.005;
+                    if (v_y >= 0.0)
+                    {
+                        break;
+                    }
+                }
+            }
+            return lowest < 0.0 ? static_cast<int>(std::ceil(-lowest)) : 0;
+        }
+
+        std::optional<Landing> Fall(BlockCache& cache, const Position& start, int fall_y, const int min_y, const bool take_damage)
+        {
+            for (Position p = start; p.y >= min_y; --p.y)
+            {
+                const PathfindingBlockstate& block = cache.Get(p);
+                if (block.IsEmpty())
+                {
+                    continue;
+                }
+
+                if (block.IsHazardous() ||
+                    (take_damage && p.y < fall_y - 3 &&
+                        // Not safe to land in a waterlogged block if its top face is higher than the water surface
+                        !(block.IsClimbable() || (block.GetBlockstate()->IsWaterlogged() && block.GetHeight() - p.y < water_surface_height))
+                    )
+                )
+                {
+                    return std::nullopt;
+                }
+                if (!block.IsFluid())
+                {
+                    return LandOn(cache, p);
+                }
+                // Dive through the fluid blocks
+                for (int depth = DiveDepth(fall_y - p.y); depth > 0 && cache.Get(p + Position(0, -1, 0)).IsFluid(); --depth)
+                {
+                    --p.y;
+                }
+
+                if (cache.Get(p + Position(0, -1, 0)).IsFluid())
+                {
+                    return StandIn(cache, p);
+                }
+
+                // Water resets the fall damage
+                fall_y = p.y;
+            }
+            return std::nullopt;
+        }
+
+
+        bool IsCentred(const LocalPlayer& player, const Vector3<double>& pos, const Vector3<double>& target)
+        {
+            const double half_player_width = 0.5 * player.GetWidth();
+            const double dx = pos.x - target.x;
+            const double dz = pos.z - target.z;
+            return dx * dx + dz * dz < (0.5 - half_player_width) * (0.5 - half_player_width);
+        }
+
+        void AdjustCentre(LocalPlayer& player, const Vector3<double>& pos, const Vector3<double>& target)
+        {
+            if (!IsCentred(player, pos, target))
+            {
+                player.LookAt(target, false);
+                player.SetInputsForward(1.0f);
+            }
+        }
+
+        bool HoverJump(const LocalPlayer& player, const Vector3<double>& pos, const double target_y)
+        {
+            if (player.GetOnGround() && !player.IsInFluid() && !player.IsClimbing())
+            {
+                return false;
+            }
+            // Go up and down around the middle of the block
+            return pos.y < target_y - 0.1 || (player.GetSpeedY() > 0.0 && pos.y < target_y + 0.1);
+        }
+
+        bool IsFloating(const World& world, const PathStep& step)
+        {
+            const Blockstate* block = world.GetBlock(step.block);
+            return step.feet_y > step.block.y && block != nullptr &&
+                (block->IsClimbable() || (block->IsFluidOrWaterlogged() && !block->IsSolid()));
+        }
+
+
+        bool MoveWalk(BehaviourClient& client, std::shared_ptr<LocalPlayer>& local_player, const PathStep& step, const bool sprint)
+        {
+            const Vector3<double> target(step.block.x + 0.5, step.feet_y, step.block.z + 0.5);
+            const Vector3<double> look_at_target = target + Vector3<double>(0.0, local_player->GetEyeHeight(), 0.0);
+            const Vector3<double> start_offset = target - local_player->GetPosition();
+            const double ms_per_tick = client.GetPhysicsManager()->GetMsPerTick();
+            const bool floating = IsFloating(*client.GetWorld(), step);
+
+            local_player->LookAt(look_at_target, true);
+
+            // Move forward until the player is in the target column
+            return Utilities::YieldForCondition([&]() {
+                if (local_player->GetDirtyInputs())
+                {
+                    return false;
+                }
+                const Vector3<double> pos = local_player->GetPosition();
+                const Vector3<double> to_target = target - pos;
+                if (to_target.x * start_offset.x + to_target.z * start_offset.z < 0.0 || IsCentred(*local_player, pos, target))
+                {
+                    return true;
+                }
+                local_player->LookAt(look_at_target, false);
+                local_player->SetInputsForward(1.0f);
+                local_player->SetInputsSprint(sprint);
+                // Stay around the centre of the fluid/climbable on the way
+                if (floating && HoverJump(*local_player, pos, target.y))
+                {
+                    local_player->SetInputsJump(true);
+                }
+                return false;
+            }, client, (std::abs(start_offset.x) + std::abs(start_offset.z) + std::max(0.0, start_offset.y)) * 20.0 * ms_per_tick);
+        }
+
+        bool MoveJump(BehaviourClient& client, std::shared_ptr<LocalPlayer>& local_player, const PathStep& step, const bool sprint)
+        {
+            const Vector3<double> target(step.block.x + 0.5, step.feet_y, step.block.z + 0.5);
+            const int target_block_y = static_cast<int>(std::floor(step.feet_y));
+            const Vector3<double> look_at_target = target + Vector3<double>(0.0, local_player->GetEyeHeight(), 0.0);
+            const Vector3<double> start_offset = target - local_player->GetPosition();
+            const double ms_per_tick = client.GetPhysicsManager()->GetMsPerTick();
+            const bool floating = IsFloating(*client.GetWorld(), step);
+
+            local_player->LookAt(look_at_target, true);
+
+            // Wait for the feet to be above the target block before moving forward
+            if (!Utilities::YieldForCondition([&]() {
+                if (local_player->GetDirtyInputs())
+                {
+                    return false;
+                }
+                // Checked before setting the input, so moving forward can start on this tick
+                if (local_player->GetY() >= target_block_y)
+                {
+                    return true;
+                }
+                local_player->SetInputsJump(true);
+                return false;
+            }, client, 15.0 * ms_per_tick))
+            {
+                return false;
+            }
+
+            // Move forward until the player is in the target column
+            return Utilities::YieldForCondition([&]() {
+                if (local_player->GetDirtyInputs())
+                {
+                    return false;
+                }
+                const Vector3<double> pos = local_player->GetPosition();
+                const Vector3<double> to_target = target - pos;
+                if (to_target.x * start_offset.x + to_target.z * start_offset.z < 0.0 || IsCentred(*local_player, pos, target))
+                {
+                    return true;
+                }
+                local_player->LookAt(look_at_target, false);
+                local_player->SetInputsForward(1.0f);
+                local_player->SetInputsSprint(sprint);
+                // Stay around the centre of the fluid/climbable on the way
+                if (floating && HoverJump(*local_player, pos, target.y))
+                {
+                    local_player->SetInputsJump(true);
+                }
+                return false;
+            }, client, (std::abs(start_offset.x) + std::abs(start_offset.z) + std::max(0.0, start_offset.y)) * 20.0 * ms_per_tick);
+        }
+
+        bool MoveGapJump(BehaviourClient& client, std::shared_ptr<LocalPlayer>& local_player, const PathStep& step, const bool sprint)
+        {
+            const Vector3<double> target(step.block.x + 0.5, step.feet_y, step.block.z + 0.5);
+            const int target_block_y = static_cast<int>(std::floor(step.feet_y));
+            const Vector3<double> look_at_target = target + Vector3<double>(0.0, local_player->GetEyeHeight(), 0.0);
+            const Vector3<double> start_offset = target - local_player->GetPosition();
+            const bool going_down = start_offset.y < -0.25;
+            const bool long_fall = start_offset.y < -2.5;
+            const double half_player_width = 0.5 * local_player->GetWidth();
+            const double ms_per_tick = client.GetPhysicsManager()->GetMsPerTick();
+            std::shared_ptr<World> world = client.GetWorld();
+            const bool floating = IsFloating(*world, step);
+            bool braking = false;
+
+            // Jump to brake when falling fast in the target fluid, or to stay around its centre
+            const auto float_jump = [&](const Vector3<double>& pos) {
+                const Blockstate* feet_block = world->GetBlock(pos.ToBlockPos());
+                const bool feet_in_fluid = feet_block != nullptr && !feet_block->IsSolid() && feet_block->IsFluidOrWaterlogged();
+                braking = braking || (feet_in_fluid && local_player->GetSpeedY() < -0.35);
+                return braking || HoverJump(*local_player, pos, target.y);
+            };
+
+            local_player->LookAt(look_at_target, true);
+
+            // Move forward to get some speed before jumping
+            const Vector3<double> start(std::floor(local_player->GetX()) + 0.5, 0.0, std::floor(local_player->GetZ()) + 0.5);
+            if (!Utilities::YieldForCondition([&]() {
+                if (local_player->GetDirtyInputs())
+                {
+                    return false;
+                }
+                local_player->LookAt(look_at_target, false);
+                local_player->SetInputsForward(1.0f);
+                local_player->SetInputsSprint(sprint);
+
+                if (local_player->GetOnGround() &&
+                    Vector3<double>(local_player->GetX(), 0.0, local_player->GetZ()).SqrDist(start) > half_player_width * half_player_width)
+                {
+                    local_player->SetInputsJump(true);
+                    return true;
+                }
+                return false;
+            }, client, 20.0 * ms_per_tick))
+            {
+                return false;
+            }
+
+            // Move forward until the player is in the target column
+            // Go backward to make sure we don't overshoot
+            if (!Utilities::YieldForCondition([&]() {
+                if (local_player->GetDirtyInputs())
+                {
+                    return false;
+                }
+                const Vector3<double> pos = local_player->GetPosition();
+                const Vector3<double> to_target = target - pos;
+                if (to_target.x * start_offset.x + to_target.z * start_offset.z < 0.0 || IsCentred(*local_player, pos, target))
+                {
+                    return true;
+                }
+                float forward = 1.0f;
+                if (going_down && static_cast<int>(std::floor(pos.x)) == step.block.x && static_cast<int>(std::floor(pos.z)) == step.block.z)
+                {
+                    const Vector3<double> speed = local_player->GetSpeed();
+                    const double horizontal_speed = std::max(std::abs(speed.x), std::abs(speed.z));
+                    if (horizontal_speed > 0.12)
+                    {
+                        forward = -1.0f;
+                    }
+                    else if (horizontal_speed > 0.06)
+                    {
+                        forward = 0.0f;
+                    }
+                }
+                local_player->LookAt(look_at_target, false);
+                local_player->SetInputsForward(forward);
+                local_player->SetInputsSprint(sprint && forward == 1.0f);
+                // Brake or stay in the fluid/climbable on the way
+                if (floating && float_jump(pos))
+                {
+                    local_player->SetInputsJump(true);
+                }
+                return false;
+            }, client, (std::abs(start_offset.x) + std::abs(start_offset.z) + going_down + std::max(0.0, start_offset.y)) * 20.0 * ms_per_tick))
+            {
+                return false;
+            }
+
+            // Wait for the landing, or the end of the drop in a fluid
+            if (!Utilities::YieldForCondition([&]() {
+                if (local_player->GetDirtyInputs())
+                {
+                    return false;
+                }
+                const Vector3<double> pos = local_player->GetPosition();
+                if (braking ?
+                    local_player->GetSpeedY() >= 0.0 :
+                    std::floor(pos.y) <= target_block_y && (local_player->GetOnGround() || local_player->IsClimbing() || local_player->IsInFluid())
+                )
+                {
+                    return true;
+                }
+                const Blockstate* feet_block = world->GetBlock(pos.ToBlockPos());
+                const bool jump = floating && float_jump(pos);
+                // Sneak to go down in a fluid/scaffolding
+                local_player->SetInputsSneak(
+                    !jump && feet_block != nullptr &&
+                    (
+                        feet_block->IsFluidOrWaterlogged() ||
+                        feet_block->IsScaffolding() ||
+                        (feet_block->IsAir() && long_fall)
+                    )
+                );
+                local_player->SetInputsJump(jump);
+                AdjustCentre(*local_player, pos, target);
+                return false;
+            }, client, 20.0 * (1.0 + std::abs(start_offset.y)) * ms_per_tick))
+            {
+                return false;
+            }
+
+            // Went deeper than the target block, swim back up
+            return Utilities::YieldForCondition([&]() {
+                if (local_player->GetDirtyInputs())
+                {
+                    return false;
+                }
+                const Vector3<double> pos = local_player->GetPosition();
+                if (std::floor(pos.y) >= target_block_y)
+                {
+                    return true;
+                }
+                local_player->SetInputsJump(true);
+                AdjustCentre(*local_player, pos, target);
+                return false;
+            }, client, 20.0 * (1.0 + std::abs(start_offset.y)) * ms_per_tick);
+        }
+
+        bool MoveDrop(BehaviourClient& client, std::shared_ptr<LocalPlayer>& local_player, const PathStep& step, const bool sprint)
+        {
+            const Vector3<double> target(step.block.x + 0.5, step.feet_y, step.block.z + 0.5);
+            const int target_block_y = static_cast<int>(std::floor(step.feet_y));
+            const Vector3<double> look_at_target = target + Vector3<double>(0.0, local_player->GetEyeHeight(), 0.0);
+            const Vector3<double> start_offset = target - local_player->GetPosition();
+            const bool long_fall = start_offset.y < -2.5;
+            const double ms_per_tick = client.GetPhysicsManager()->GetMsPerTick();
+            std::shared_ptr<World> world = client.GetWorld();
+            const bool floating = IsFloating(*world, step);
+            bool braking = false;
+
+            // Jump to brake when falling fast in the target fluid, or to stay around its centre
+            const auto float_jump = [&](const Vector3<double>& pos) {
+                const Blockstate* feet_block = world->GetBlock(pos.ToBlockPos());
+                const bool feet_in_fluid = feet_block != nullptr && !feet_block->IsSolid() && feet_block->IsFluidOrWaterlogged();
+                braking = braking || (feet_in_fluid && local_player->GetSpeedY() < -0.35);
+                return braking || HoverJump(*local_player, pos, target.y);
+            };
+
+            local_player->LookAt(look_at_target, true);
+
+            // Walk until the player is in the target column (already in it when falling out of a climbable)
+            // Go backward to slow down once above the target column to make sure we don't overshoot
+            if ((std::abs(start_offset.x) > 0.5 || std::abs(start_offset.z) > 0.5) && !Utilities::YieldForCondition([&]() {
+                if (local_player->GetDirtyInputs())
+                {
+                    return false;
+                }
+                const Vector3<double> pos = local_player->GetPosition();
+                const Vector3<double> to_target = target - pos;
+                if (to_target.x * start_offset.x + to_target.z * start_offset.z < 0.0 || IsCentred(*local_player, pos, target))
+                {
+                    return true;
+                }
+                float forward = 1.0f;
+                if (static_cast<int>(std::floor(pos.x)) == step.block.x && static_cast<int>(std::floor(pos.z)) == step.block.z)
+                {
+                    const Vector3<double> speed = local_player->GetSpeed();
+                    const double horizontal_speed = std::max(std::abs(speed.x), std::abs(speed.z));
+                    if (horizontal_speed > 0.12)
+                    {
+                        forward = -1.0f;
+                    }
+                    else if (horizontal_speed > 0.06)
+                    {
+                        forward = 0.0f;
+                    }
+                }
+                local_player->LookAt(look_at_target, false);
+                local_player->SetInputsForward(forward);
+                local_player->SetInputsSprint(sprint && forward == 1.0f);
+                // Brake or stay in the fluid/climbable on the way
+                if (floating && float_jump(pos))
+                {
+                    local_player->SetInputsJump(true);
+                }
+                return false;
+            }, client, (std::abs(start_offset.x) + std::abs(start_offset.z) + 1.0 + std::max(0.0, start_offset.y)) * 20.0 * ms_per_tick))
+            {
+                return false;
+            }
+
+            // Wait for the landing, or the end of the drop in a fluid
+            if (!Utilities::YieldForCondition([&]() {
+                if (local_player->GetDirtyInputs())
+                {
+                    return false;
+                }
+                const Vector3<double> pos = local_player->GetPosition();
+                if (braking ?
+                    local_player->GetSpeedY() >= 0.0 :
+                    std::floor(pos.y) <= target_block_y && (local_player->GetOnGround() || local_player->IsClimbing() || local_player->IsInFluid())
+                )
+                {
+                    return true;
+                }
+                const Blockstate* feet_block = world->GetBlock(pos.ToBlockPos());
+                const bool jump = floating && float_jump(pos);
+                // Sneak to go down in a fluid/scaffolding
+                local_player->SetInputsSneak(
+                    !jump && feet_block != nullptr &&
+                    (
+                        feet_block->IsFluidOrWaterlogged() ||
+                        feet_block->IsScaffolding() ||
+                        (feet_block->IsAir() && long_fall)
+                    )
+                );
+                local_player->SetInputsJump(jump);
+                AdjustCentre(*local_player, pos, target);
+                return false;
+            }, client, 20.0 * (1.0 + std::abs(start_offset.y)) * ms_per_tick))
+            {
+                return false;
+            }
+
+            // Went deeper than the target block, swim back up
+            return Utilities::YieldForCondition([&]() {
+                if (local_player->GetDirtyInputs())
+                {
+                    return false;
+                }
+                const Vector3<double> pos = local_player->GetPosition();
+                if (std::floor(pos.y) >= target_block_y)
+                {
+                    return true;
+                }
+                local_player->SetInputsJump(true);
+                AdjustCentre(*local_player, pos, target);
+                return false;
+            }, client, 20.0 * (1.0 + std::abs(start_offset.y)) * ms_per_tick);
+        }
+
+        bool MoveClimbUp(BehaviourClient& client, std::shared_ptr<LocalPlayer>& local_player, const PathStep& step)
+        {
+            const Vector3<double> target(step.block.x + 0.5, step.feet_y, step.block.z + 0.5);
+            const int target_block_y = static_cast<int>(std::floor(step.feet_y));
+            const Vector3<double> look_at_target = target + Vector3<double>(0.0, local_player->GetEyeHeight(), 0.0);
+            const Vector3<double> start_offset = target - local_player->GetPosition();
+            const double ms_per_tick = client.GetPhysicsManager()->GetMsPerTick();
+
+            local_player->LookAt(look_at_target, true);
+
+            // Jump to go up until the feet are in the target block
+            return Utilities::YieldForCondition([&]() {
+                if (local_player->GetDirtyInputs())
+                {
+                    return false;
+                }
+                const Vector3<double> pos = local_player->GetPosition();
+                if (std::floor(pos.y) >= target_block_y)
+                {
+                    return true;
+                }
+                local_player->SetInputsJump(true);
+                AdjustCentre(*local_player, pos, target);
+                return false;
+            }, client, 20.0 * (1.0 + std::abs(start_offset.y)) * ms_per_tick);
+        }
+
+        bool MoveClimbDown(BehaviourClient& client, std::shared_ptr<LocalPlayer>& local_player, const PathStep& step)
+        {
+            const Vector3<double> target(step.block.x + 0.5, step.feet_y, step.block.z + 0.5);
+            const int target_block_y = static_cast<int>(std::floor(step.feet_y));
+            const Vector3<double> look_at_target = target + Vector3<double>(0.0, local_player->GetEyeHeight(), 0.0);
+            const Vector3<double> start_offset = target - local_player->GetPosition();
+            const double ms_per_tick = client.GetPhysicsManager()->GetMsPerTick();
+            std::shared_ptr<World> world = client.GetWorld();
+
+            local_player->LookAt(look_at_target, true);
+
+            // Go down until the feet are in the target block
+            return Utilities::YieldForCondition([&]() {
+                if (local_player->GetDirtyInputs())
+                {
+                    return false;
+                }
+                const Vector3<double> pos = local_player->GetPosition();
+                if (std::floor(pos.y) <= target_block_y && (local_player->GetOnGround() || local_player->IsClimbing() || local_player->IsInFluid()))
+                {
+                    return true;
+                }
+                // Sneak to go down in a fluid/scaffolding
+                const Blockstate* feet_block = world->GetBlock(pos.ToBlockPos());
+                local_player->SetInputsSneak(feet_block != nullptr && (feet_block->IsFluidOrWaterlogged() || feet_block->IsScaffolding()));
+                AdjustCentre(*local_player, pos, target);
+                return false;
+            }, client, 20.0 * (1.0 + std::abs(start_offset.y)) * ms_per_tick);
+        }
+
+        bool MoveClimbOut(BehaviourClient& client, std::shared_ptr<LocalPlayer>& local_player, const PathStep& step, const bool sprint)
+        {
+            const Vector3<double> target(step.block.x + 0.5, step.feet_y, step.block.z + 0.5);
+            const Vector3<double> look_at_target = target + Vector3<double>(0.0, local_player->GetEyeHeight(), 0.0);
+            const Vector3<double> start_offset = target - local_player->GetPosition();
+            const double ms_per_tick = client.GetPhysicsManager()->GetMsPerTick();
+
+            local_player->LookAt(look_at_target, true);
+
+            // Walk until the player is in the target column, jumping to climb out of the fluid/climbable
+            return Utilities::YieldForCondition([&]() {
+                if (local_player->GetDirtyInputs())
+                {
+                    return false;
+                }
+                const Vector3<double> pos = local_player->GetPosition();
+                const Vector3<double> to_target = target - pos;
+                if (to_target.x * start_offset.x + to_target.z * start_offset.z < 0.0 || IsCentred(*local_player, pos, target))
+                {
+                    return true;
+                }
+                local_player->LookAt(look_at_target, false);
+                local_player->SetInputsForward(1.0f);
+                local_player->SetInputsSprint(sprint);
+                if (HoverJump(*local_player, pos, target.y))
+                {
+                    local_player->SetInputsJump(true);
+                }
+                return false;
+            }, client, (std::abs(start_offset.x) + std::abs(start_offset.z) + std::max(0.0, start_offset.y)) * 20.0 * ms_per_tick);
+        }
+
+        bool Move(BehaviourClient& client, std::shared_ptr<LocalPlayer>& local_player, const PathStep& step, const bool sprint)
+        {
+            switch (step.movement_type)
+            {
+            case MovementType::Walk:
+                return MoveWalk(client, local_player, step, sprint);
+            case MovementType::JumpMove:
+                return MoveJump(client, local_player, step, sprint);
+            case MovementType::GapJump:
+                return MoveGapJump(client, local_player, step, sprint);
+            case MovementType::Drop:
+                return MoveDrop(client, local_player, step, sprint);
+            case MovementType::ClimbUp:
+                return MoveClimbUp(client, local_player, step);
+            case MovementType::ClimbDown:
+                return MoveClimbDown(client, local_player, step);
+            case MovementType::ClimbOut:
+                return MoveClimbOut(client, local_player, step, sprint);
+            }
+            return false;
+        }
+
+        void AdjustPosSpeed(BehaviourClient& client, const Vector3<double>& target)
+        {
+            std::shared_ptr<LocalPlayer> player = client.GetLocalPlayer();
+            const Vector3<double> pos = player->GetPosition();
+            const double ms_per_tick = client.GetPhysicsManager()->GetMsPerTick();
+
+            Utilities::YieldForCondition([&]() -> bool {
+                if (player->GetDirtyInputs())
+                {
+                    return false;
+                }
+
+                const Vector3<double> pos = player->GetPosition();
+                const Vector3<double> speed = player->GetSpeed();
+                if (std::abs(pos.x - target.x) < 0.2 &&
+                    std::abs(pos.z - target.z) < 0.2 &&
+                    std::abs(speed.x) < 0.05 &&
+                    std::abs(speed.z) < 0.05)
+                {
+                    return true;
+                }
+
+                const float yaw_rad = player->GetYaw() * 0.01745329251994 /* PI/180 */;
+                const double cos_yaw = std::cos(yaw_rad);
+                const double sin_yaw = std::sin(yaw_rad);
+
+                // Project on forward/left axis
+                const double delta_forward = (target.z - pos.z) * cos_yaw - (target.x - pos.x) * sin_yaw;
+                const double delta_left = (target.x - pos.x) * cos_yaw + (target.z - pos.z) * sin_yaw;
+                const double speed_forward = speed.z * cos_yaw - speed.x * sin_yaw;
+                const double speed_left = speed.x * cos_yaw + speed.z * sin_yaw;
+
+                // If going too fast, reduce speed
+                if (std::abs(speed_forward) > 0.1)
+                {
+                    player->SetInputsForward(speed_forward > 0.0 ? -1.0f : 1.0f);
+                }
+                // Opposite signs or going toward the same direction but slowly
+                else if (delta_forward * speed_forward < 0.0 || std::abs(speed_forward) < 0.02)
+                {
+                    player->SetInputsForward(delta_forward > 0.0 ? 1.0f : -1.0f);
+                }
+                else
+                {
+                    player->SetInputsForward(0.0f);
+                }
+
+                // Same thing on left axis
+                if (std::abs(speed_left) > 0.1)
+                {
+                    player->SetInputsLeft(speed_left > 0.0 ? -1.0f : 1.0f);
+                }
+                else if (delta_left * speed_left < 0.0 || std::abs(speed_left) < 0.02)
+                {
+                    player->SetInputsLeft(delta_left > 0.0 ? 1.0f : -1.0f);
+                }
+                else
+                {
+                    player->SetInputsLeft(0.0f);
+                }
+
+                return false;
+            }, client, 20.0 * ms_per_tick);
+        }
     }
 }

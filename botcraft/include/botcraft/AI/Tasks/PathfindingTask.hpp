@@ -12,19 +12,19 @@ namespace Botcraft
 
     enum class MovementType : unsigned char
     {
-        Walk,      // walk to the next column, could be stepping up or down if < step_height
-        Jump,      // Jump on the same column
+        Walk,      // Walk (or swim) to the next column, could be stepping up or down if < step_height
         JumpMove,  // Jump and move to the next column
-        Drop,      // Move to the next column and drop
-        ClimbUp,   // Climb in the current column
-        ClimbDown, // Climb down in the current column
         GapJump,   // Jump above a 1-wide gap
+        Drop,      // Move to the next column if not already in it and fall
+        ClimbUp,   // Go up in the current column, jumping to catch a climbable if needed
+        ClimbDown, // Go down in the current column
+        ClimbOut,  // Leave a fluid/climbable to stand on a block of the next column
     };
 
     struct PathStep
     {
-        Position block;    // block containing the feet
-        float feet_y;      // exact feet height
+        Position block;             // block containing the feet
+        float feet_y;               // exact feet height, in the middle of the block if floating in a fluid/climbable
         MovementType movement_type; // how to get here from the previous step
     };
 
