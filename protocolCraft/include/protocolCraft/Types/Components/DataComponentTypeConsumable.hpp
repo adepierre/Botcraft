@@ -5,6 +5,10 @@
 #include "protocolCraft/Types/Sound/SoundEvent.hpp"
 #include "protocolCraft/Types/Components/Subtypes/ConsumeEffects/ConsumeEffect.hpp"
 
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+#include <optional>
+#endif
+
 namespace ProtocolCraft
 {
     namespace Components
@@ -13,7 +17,11 @@ namespace ProtocolCraft
         {
             SERIALIZED_FIELD(ConsumeSeconds, float);
             SERIALIZED_FIELD(Animation, VarInt);
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
             SERIALIZED_FIELD(Sound, Holder<SoundEvent>);
+#else
+            SERIALIZED_FIELD(Sound, std::optional<Holder<SoundEvent>>);
+#endif
             SERIALIZED_FIELD(HasConsumeParticles, bool);
             SERIALIZED_FIELD(OnConsumeEffects, std::vector<ConsumeEffect>);
 

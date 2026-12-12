@@ -6,7 +6,7 @@
 
 namespace ProtocolCraft
 {
-    class BrigadierPropertyResourceOrTag : public BrigadierProperty
+    class BrigadierPropertyResource : public BrigadierProperty
     {
         SERIALIZED_FIELD(Registry, Identifier);
 

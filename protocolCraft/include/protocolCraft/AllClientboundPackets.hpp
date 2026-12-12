@@ -6,6 +6,12 @@
 #if PROTOCOL_VERSION > 770 /* > 1.21.5 */
 #include "protocolCraft/Packets/Configuration/Clientbound/ClientboundClearDialogPacket.hpp"
 #endif
+#if PROTOCOL_VERSION > 772 /* > 1.21.8 */
+#include "protocolCraft/Packets/Configuration/Clientbound/ClientboundCodeOfConductPacket.hpp"
+#endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+#include "protocolCraft/Packets/Configuration/Clientbound/ClientboundCommandsPacket.hpp"
+#endif
 #if PROTOCOL_VERSION > 765 /* > 1.20.4 */
 #include "protocolCraft/Packets/Configuration/Clientbound/ClientboundCookieRequestPacket.hpp"
 #endif
@@ -54,11 +60,11 @@
 #include "protocolCraft/Packets/Configuration/Clientbound/ClientboundUpdateEnabledFeaturesPacket.hpp"
 #include "protocolCraft/Packets/Configuration/Clientbound/ClientboundUpdateTagsPacket.hpp"
 #endif
-#if PROTOCOL_VERSION > 772 /* > 1.21.8 */
-#include "protocolCraft/Packets/Configuration/Clientbound/ClientboundCodeOfConductPacket.hpp"
-#endif
 
 // Login
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+#include "protocolCraft/Packets/Login/Clientbound/ClientboundApplyOptionsPacket.hpp"
+#endif
 #if PROTOCOL_VERSION > 765 /* > 1.20.4 */
 #include "protocolCraft/Packets/Login/Clientbound/ClientboundCookieRequestPacket.hpp"
 #endif
@@ -68,14 +74,25 @@
 #if PROTOCOL_VERSION < 768 /* < 1.21.2 */
 #include "protocolCraft/Packets/Login/Clientbound/ClientboundGameProfilePacket.hpp"
 #endif
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
 #include "protocolCraft/Packets/Login/Clientbound/ClientboundHelloPacket.hpp"
 #include "protocolCraft/Packets/Login/Clientbound/ClientboundLoginCompressionPacket.hpp"
+#endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+#include "protocolCraft/Packets/Login/Clientbound/ClientboundKeyPacket.hpp"
+#endif
 #include "protocolCraft/Packets/Login/Clientbound/ClientboundLoginDisconnectPacket.hpp"
 #if PROTOCOL_VERSION > 767 /* > 1.21.1 */
 #include "protocolCraft/Packets/Login/Clientbound/ClientboundLoginFinishedPacket.hpp"
 #endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+#include "protocolCraft/Packets/Login/Clientbound/ClientboundSetupCompressionPacket.hpp"
+#endif
 
 // Play
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+#include "protocolCraft/Packets/Game/Clientbound/ClientboundAddEntityMotionPacket.hpp"
+#endif
 #include "protocolCraft/Packets/Game/Clientbound/ClientboundAddEntityPacket.hpp"
 #if PROTOCOL_VERSION < 770 /* < 1.21.5 */
 #include "protocolCraft/Packets/Game/Clientbound/ClientboundAddExperienceOrbPacket.hpp"
@@ -512,18 +529,30 @@ namespace ProtocolCraft
         ,
         ClientboundCodeOfConductPacket
 #endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        ,
+        ClientboundCommandsConfigurationPacket
+#endif
     >;
 #endif
 
     using AllClientboundLoginPackets = std::tuple<
         ClientboundLoginDisconnectPacket,
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
         ClientboundHelloPacket,
+#else
+        ClientboundKeyPacket,
+#endif
 #if PROTOCOL_VERSION < 768 /* < 1.21.2 */
         ClientboundGameProfilePacket,
 #else
         ClientboundLoginFinishedPacket,
 #endif
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
         ClientboundLoginCompressionPacket
+#else
+        ClientboundSetupCompressionPacket
+#endif
 #if PROTOCOL_VERSION > 340 /* > 1.12.2 */
         ,
         ClientboundCustomQueryPacket
@@ -531,6 +560,10 @@ namespace ProtocolCraft
 #if PROTOCOL_VERSION > 765 /* > 1.20.4 */
         ,
         ClientboundCookieRequestLoginPacket
+#endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        ,
+        ClientboundApplyOptionsPacket
 #endif
     >;
 
@@ -540,6 +573,9 @@ namespace ProtocolCraft
         ClientboundBundlePacket,
 #endif
         ClientboundAddEntityPacket,
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        ClientboundAddEntityMotionPacket,
+#endif
 #if PROTOCOL_VERSION < 770 /* < 1.21.5 */
         ClientboundAddExperienceOrbPacket,
 #endif

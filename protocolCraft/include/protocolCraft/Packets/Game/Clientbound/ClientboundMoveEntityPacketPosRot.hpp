@@ -50,6 +50,9 @@ namespace ProtocolCraft
             }
         }
 #endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        DEFINE_CONDITION(IsNotSingleStep, GetStepCount() > 0);
+#endif
 
         SERIALIZED_FIELD(EntityId, VarInt);
 #if PROTOCOL_VERSION < 107 /* < 1.9 */
@@ -69,6 +72,9 @@ namespace ProtocolCraft
 #else
         SERIALIZED_FIELD_WITHOUT_GETTER_SETTER(Properties, VarInt);
         SERIALIZED_FIELD(SingleDelta, Internal::Conditioned<std::array<short, 3>, &THIS::IsSingleStep>);
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        SERIALIZED_FIELD(StartImmediately, Internal::Conditioned<bool, &THIS::IsNotSingleStep>);
+#endif
         SERIALIZED_FIELD(SteppedDeltas, Internal::CustomType<std::optional<std::vector<std::pair<int, std::array<short, 3>>>>, &THIS::ReadStepped, &THIS::WriteStepped, nullptr>);
         SERIALIZED_FIELD(YRot, unsigned char);
         SERIALIZED_FIELD(XRot, unsigned char);

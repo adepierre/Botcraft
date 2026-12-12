@@ -70,13 +70,21 @@ namespace ProtocolCraft
     DEFINE_PACKET_CLASS(ClientboundCustomQueryPacket);
 #endif
     DEFINE_PACKET_CLASS(ClientboundLoginDisconnectPacket);
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
     DEFINE_PACKET_CLASS(ClientboundHelloPacket);
+    DEFINE_PACKET_CLASS(ClientboundLoginCompressionPacket);
+#else
+    DEFINE_PACKET_CLASS(ClientboundKeyPacket);
+    DEFINE_PACKET_CLASS(ClientboundSetupCompressionPacket);
+#endif
 #if PROTOCOL_VERSION < 768 /* < 1.21.2 */
     DEFINE_PACKET_CLASS(ClientboundGameProfilePacket);
 #else
     DEFINE_PACKET_CLASS(ClientboundLoginFinishedPacket);
 #endif
-    DEFINE_PACKET_CLASS(ClientboundLoginCompressionPacket);
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+    DEFINE_PACKET_CLASS(ClientboundApplyOptionsPacket);
+#endif
 
     // Status clientbound
     DEFINE_PACKET_CLASS(ClientboundStatusResponsePacket);
@@ -119,6 +127,9 @@ namespace ProtocolCraft
 #endif
 #if PROTOCOL_VERSION > 776 /* > 26.2 */
     DEFINE_PACKET_CLASS(ClientboundPostEffectsConfigurationPacket);
+#endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+    DEFINE_PACKET_CLASS(ClientboundCommandsConfigurationPacket);
 #endif
 #endif
 
@@ -426,6 +437,9 @@ namespace ProtocolCraft
     DEFINE_PACKET_CLASS(ClientboundPostEffectsPacket);
     DEFINE_PACKET_CLASS(ClientboundSwingAnimationPacket);
 #endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+    DEFINE_PACKET_CLASS(ClientboundAddEntityMotionPacket);
+#endif
 
 
     // Explicit instantiation for each serverbound packet class
@@ -444,6 +458,9 @@ namespace ProtocolCraft
 #if PROTOCOL_VERSION > 763 /* > 1.20.1 */
     DEFINE_PACKET_CLASS(ServerboundCustomQueryAnswerPacket);
     DEFINE_PACKET_CLASS(ServerboundLoginAcknowledgedPacket);
+#endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+    DEFINE_PACKET_CLASS(ServerboundOptionsAppliedPacket);
 #endif
 
     // Status serverbound

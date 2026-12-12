@@ -15,7 +15,11 @@ namespace ProtocolCraft
         class DataComponentTypeEquippable : public DataComponentType
         {
             SERIALIZED_FIELD(Slot, VarInt);
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
             SERIALIZED_FIELD(EquipSound, Holder<SoundEvent>);
+#else
+            SERIALIZED_FIELD(EquipSound, std::optional<Holder<SoundEvent>>);
+#endif
 #if PROTOCOL_VERSION < 769 /* < 1.21.4 */
             SERIALIZED_FIELD(Model, std::optional<Identifier>);
 #else
@@ -29,7 +33,11 @@ namespace ProtocolCraft
 #if PROTOCOL_VERSION > 770 /* > 1.21.5 */
             SERIALIZED_FIELD(EquipOnInteract, bool);
             SERIALIZED_FIELD(CanBeSheared, bool);
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
             SERIALIZED_FIELD(ShearingSound, Holder<SoundEvent>);
+#else
+            SERIALIZED_FIELD(ShearingSound, std::optional<Holder<SoundEvent>>);
+#endif
 #endif
 
             DECLARE_READ_WRITE_SERIALIZE;

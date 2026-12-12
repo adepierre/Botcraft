@@ -16,13 +16,16 @@ set(protocolCraft_PUBLIC_HDR
     include/protocolCraft/Packets/Handshake/Serverbound/ServerboundClientIntentionPacket.hpp
 
 
+    include/protocolCraft/Packets/Login/Clientbound/ClientboundApplyOptionsPacket.hpp
     include/protocolCraft/Packets/Login/Clientbound/ClientboundCookieRequestPacket.hpp
     include/protocolCraft/Packets/Login/Clientbound/ClientboundCustomQueryPacket.hpp
     include/protocolCraft/Packets/Login/Clientbound/ClientboundGameProfilePacket.hpp
     include/protocolCraft/Packets/Login/Clientbound/ClientboundHelloPacket.hpp
+    include/protocolCraft/Packets/Login/Clientbound/ClientboundKeyPacket.hpp
     include/protocolCraft/Packets/Login/Clientbound/ClientboundLoginCompressionPacket.hpp
     include/protocolCraft/Packets/Login/Clientbound/ClientboundLoginDisconnectPacket.hpp
     include/protocolCraft/Packets/Login/Clientbound/ClientboundLoginFinishedPacket.hpp
+    include/protocolCraft/Packets/Login/Clientbound/ClientboundSetupCompressionPacket.hpp
 
     include/protocolCraft/Packets/Login/Serverbound/ServerboundCookieResponsePacket.hpp
     include/protocolCraft/Packets/Login/Serverbound/ServerboundCustomQueryAnswerPacket.hpp
@@ -30,8 +33,10 @@ set(protocolCraft_PUBLIC_HDR
     include/protocolCraft/Packets/Login/Serverbound/ServerboundHelloPacket.hpp
     include/protocolCraft/Packets/Login/Serverbound/ServerboundKeyPacket.hpp
     include/protocolCraft/Packets/Login/Serverbound/ServerboundLoginAcknowledgedPacket.hpp
+    include/protocolCraft/Packets/Login/Serverbound/ServerboundOptionsAppliedPacket.hpp
 
 
+    include/protocolCraft/Packets/Game/Clientbound/ClientboundAddEntityMotionPacket.hpp
     include/protocolCraft/Packets/Game/Clientbound/ClientboundAddEntityPacket.hpp
     include/protocolCraft/Packets/Game/Clientbound/ClientboundAddExperienceOrbPacket.hpp
     include/protocolCraft/Packets/Game/Clientbound/ClientboundAddGlobalEntityPacket.hpp
@@ -297,6 +302,7 @@ set(protocolCraft_PUBLIC_HDR
 
     include/protocolCraft/Packets/Configuration/Clientbound/ClientboundClearDialogPacket.hpp
     include/protocolCraft/Packets/Configuration/Clientbound/ClientboundCodeOfConductPacket.hpp
+    include/protocolCraft/Packets/Configuration/Clientbound/ClientboundCommandsPacket.hpp
     include/protocolCraft/Packets/Configuration/Clientbound/ClientboundCookieRequestPacket.hpp
     include/protocolCraft/Packets/Configuration/Clientbound/ClientboundCustomPayloadPacket.hpp
     include/protocolCraft/Packets/Configuration/Clientbound/ClientboundCustomReportDetailsPacket.hpp
@@ -412,18 +418,26 @@ set(protocolCraft_PUBLIC_HDR
     include/protocolCraft/Types/Debug/Subtypes/PathDebugData.hpp
 
     include/protocolCraft/Types/CommandNode/BrigadierProperty.hpp
+    include/protocolCraft/Types/CommandNode/BrigadierPropertyContext.hpp
     include/protocolCraft/Types/CommandNode/BrigadierPropertyDouble.hpp
     include/protocolCraft/Types/CommandNode/BrigadierPropertyEntity.hpp
     include/protocolCraft/Types/CommandNode/BrigadierPropertyFloat.hpp
     include/protocolCraft/Types/CommandNode/BrigadierPropertyInteger.hpp
     include/protocolCraft/Types/CommandNode/BrigadierPropertyLong.hpp
     include/protocolCraft/Types/CommandNode/BrigadierPropertyNone.hpp
+    include/protocolCraft/Types/CommandNode/BrigadierPropertyPattern.hpp
     include/protocolCraft/Types/CommandNode/BrigadierPropertyRange.hpp
-    include/protocolCraft/Types/CommandNode/BrigadierPropertyResourceOrTag.hpp
+    include/protocolCraft/Types/CommandNode/BrigadierPropertyResource.hpp
     include/protocolCraft/Types/CommandNode/BrigadierPropertyScoreHolder.hpp
     include/protocolCraft/Types/CommandNode/BrigadierPropertyString.hpp
     include/protocolCraft/Types/CommandNode/BrigadierPropertyTime.hpp
+    include/protocolCraft/Types/CommandNode/BrigadierPropertyVec.hpp
     include/protocolCraft/Types/CommandNode/CommandNode.hpp
+
+    include/protocolCraft/Types/CommandNode/Suggestions/SerializableSuggestion.hpp
+    include/protocolCraft/Types/CommandNode/Suggestions/SerializableSuggestionData.hpp
+    include/protocolCraft/Types/CommandNode/Suggestions/SuggestionEmpty.hpp
+    include/protocolCraft/Types/CommandNode/Suggestions/SuggestionLiteralString.hpp
 
     include/protocolCraft/Types/Components/DataComponents.hpp
     include/protocolCraft/Types/Components/DataComponentType.hpp
@@ -560,6 +574,7 @@ set(protocolCraft_PUBLIC_HDR
     include/protocolCraft/Types/Particles/ParticleOption.hpp
 
     include/protocolCraft/Types/Particles/BlockParticleOption.hpp
+    include/protocolCraft/Types/Particles/BubbleColumnUpParticleOption.hpp
     include/protocolCraft/Types/Particles/ColorParticleOption.hpp
     include/protocolCraft/Types/Particles/IconcrackParticleOption.hpp
     include/protocolCraft/Types/Particles/DustColorTransitionOption.hpp
@@ -575,6 +590,7 @@ set(protocolCraft_PUBLIC_HDR
     include/protocolCraft/Types/Particles/SpellParticleOption.hpp
     include/protocolCraft/Types/Particles/TrailParticleOption.hpp
     include/protocolCraft/Types/Particles/VibrationParticleOption.hpp
+    include/protocolCraft/Types/Particles/WaterCurrentDownParticleOption.hpp
 
     include/protocolCraft/Types/PositionPath/PositionPath.hpp
     include/protocolCraft/Types/PositionPath/PositionPathData.hpp
@@ -656,6 +672,7 @@ set(protocolCraft_SRC
     src/Types/Chat/Chat.cpp
 
     src/Types/CommandNode/BrigadierProperty.cpp
+    src/Types/CommandNode/Suggestions/SerializableSuggestion.cpp
 
     src/Types/Components/DataComponents.cpp
 

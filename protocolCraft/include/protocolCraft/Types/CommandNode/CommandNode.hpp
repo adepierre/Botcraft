@@ -5,8 +5,11 @@
 
 #include "protocolCraft/NetworkType.hpp"
 #include "protocolCraft/Types/CommandNode/BrigadierProperty.hpp"
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
 #include "protocolCraft/Types/Identifier.hpp"
-
+#else
+#include "protocolCraft/Types/CommandNode/Suggestions/SerializableSuggestion.hpp"
+#endif
 
 namespace ProtocolCraft
 {
@@ -22,7 +25,11 @@ namespace ProtocolCraft
         SERIALIZED_FIELD(ParserId, Internal::DiffType<BrigadierPropertyType, VarInt>);
 #endif
         SERIALIZED_FIELD(Properties, std::shared_ptr<BrigadierProperty>);
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
         SERIALIZED_FIELD(SuggestionType, Identifier);
+#else
+        SERIALIZED_FIELD(CustomSuggestion, SerializableSuggestion);
+#endif
 
         DEFINE_UTILITIES;
 
@@ -58,7 +65,11 @@ namespace ProtocolCraft
                 GetProperties()->Read(iter, length);
                 if (GetFlags() & 0x10)
                 {
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
                     SetSuggestionType(ReadData<Identifier>(iter, length));
+#else
+                    SetCustomSuggestion(ReadData<SerializableSuggestion>(iter, length));
+#endif
                 }
             }
         }
@@ -86,7 +97,11 @@ namespace ProtocolCraft
                 GetProperties()->Write(container);
                 if (GetFlags() & 0x10)
                 {
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
                     WriteData<Identifier>(GetSuggestionType(), container);
+#else
+                    WriteData<SerializableSuggestion>(GetCustomSuggestion(), container);
+#endif
                 }
             }
         }
@@ -118,7 +133,11 @@ namespace ProtocolCraft
                 output[std::string(field_name<Properties_index>)] = GetProperties()->Serialize();
                 if (GetFlags() & 0x10)
                 {
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
                     output[std::string(field_name<SuggestionType_index>)] = GetSuggestionType();
+#else
+                    output[std::string(field_name<CustomSuggestion_index>)] = GetCustomSuggestion();
+#endif
                 }
             }
 

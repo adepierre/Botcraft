@@ -15,6 +15,9 @@ namespace ProtocolCraft
 #if PROTOCOL_VERSION > 775 /* > 26.1.2 */
         SERIALIZED_FIELD(SessionId, UUID);
 #endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        SERIALIZED_FIELD(Options, unsigned char);
+#endif
 
         DECLARE_READ_WRITE_SERIALIZE;
     };

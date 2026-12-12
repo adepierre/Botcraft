@@ -9,12 +9,17 @@
 #include "protocolCraft/Types/CommandNode/BrigadierPropertyString.hpp"
 #include "protocolCraft/Types/CommandNode/BrigadierPropertyEntity.hpp"
 #include "protocolCraft/Types/CommandNode/BrigadierPropertyScoreHolder.hpp"
-#include "protocolCraft/Types/CommandNode/BrigadierPropertyResourceOrTag.hpp"
+#include "protocolCraft/Types/CommandNode/BrigadierPropertyResource.hpp"
 #if PROTOCOL_VERSION > 761 /* > 1.19.3 */
 #include "protocolCraft/Types/CommandNode/BrigadierPropertyTime.hpp"
 #endif
 #if PROTOCOL_VERSION < 759 /* < 1.19 */
 #include "protocolCraft/Types/CommandNode/BrigadierPropertyRange.hpp"
+#endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+#include "protocolCraft/Types/CommandNode/BrigadierPropertyContext.hpp"
+#include "protocolCraft/Types/CommandNode/BrigadierPropertyPattern.hpp"
+#include "protocolCraft/Types/CommandNode/BrigadierPropertyVec.hpp"
 #endif
 #include "protocolCraft/Types/CommandNode/BrigadierPropertyNone.hpp"
 
@@ -31,11 +36,18 @@ namespace ProtocolCraft
 #if PROTOCOL_VERSION < 759 /* < 1.19 */
     DEFINE_NETWORK_TYPE(BrigadierPropertyRange);
 #endif
-    DEFINE_NETWORK_TYPE(BrigadierPropertyResourceOrTag);
+    DEFINE_NETWORK_TYPE(BrigadierPropertyResource);
     DEFINE_NETWORK_TYPE(BrigadierPropertyScoreHolder);
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
     DEFINE_NETWORK_TYPE(BrigadierPropertyString);
+#endif
 #if PROTOCOL_VERSION > 761 /* > 1.19.3 */
     DEFINE_NETWORK_TYPE(BrigadierPropertyTime);
+#endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+    DEFINE_NETWORK_TYPE(BrigadierPropertyContext);
+    DEFINE_NETWORK_TYPE(BrigadierPropertyPattern);
+    DEFINE_NETWORK_TYPE(BrigadierPropertyVec);
 #endif
 
     BrigadierProperty::~BrigadierProperty()
@@ -72,11 +84,11 @@ namespace ProtocolCraft
         }
         else if (parser_identifier.GetFull() == "minecraft:resource_or_tag")
         {
-            return std::make_shared<BrigadierPropertyResourceOrTag>();
+            return std::make_shared<BrigadierPropertyResource>();
         }
         else if (parser_identifier.GetFull() == "minecraft:resource")
         {
-            return std::make_shared<BrigadierPropertyResourceOrTag>();
+            return std::make_shared<BrigadierPropertyResource>();
         }
         else if (parser_identifier.GetFull() == "minecraft:score_holder")
         {
@@ -105,34 +117,58 @@ namespace ProtocolCraft
         }
         switch (parser_id)
         {
-        case BrigadierPropertyType::Float:
-            return std::make_shared<BrigadierPropertyFloat>();
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        case BrigadierPropertyType::ContextFloatProvider:
+        case BrigadierPropertyType::ContextIntProvider:
+            return std::make_shared<BrigadierPropertyContext>();
+#endif
         case BrigadierPropertyType::Double:
             return std::make_shared<BrigadierPropertyDouble>();
+        case BrigadierPropertyType::Entity:
+            return std::make_shared<BrigadierPropertyEntity>();
+        case BrigadierPropertyType::Float:
+            return std::make_shared<BrigadierPropertyFloat>();
         case BrigadierPropertyType::Integer:
             return std::make_shared<BrigadierPropertyInteger>();
         case BrigadierPropertyType::Long:
             return std::make_shared<BrigadierPropertyLong>();
-        case BrigadierPropertyType::String:
-            return std::make_shared<BrigadierPropertyString>();
-        case BrigadierPropertyType::Entity:
-            return std::make_shared<BrigadierPropertyEntity>();
-        case BrigadierPropertyType::ScoreHolder:
-            return std::make_shared<BrigadierPropertyScoreHolder>();
-#if PROTOCOL_VERSION > 761 /* > 1.19.3 */
-        case BrigadierPropertyType::Time:
-            return std::make_shared<BrigadierPropertyTime>();
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        case BrigadierPropertyType::LootModifier:
+        case BrigadierPropertyType::LootPredicate:
+        case BrigadierPropertyType::LootTable:
+            return std::make_shared<BrigadierPropertyContext>();
+        case BrigadierPropertyType::Pattern:
+            return std::make_shared<BrigadierPropertyPattern>();
 #endif
         case BrigadierPropertyType::ResourceOrTag:
         case BrigadierPropertyType::Resource:
-#if PROTOCOL_VERSION > 760 /* > 1.19.2 */
+#if PROTOCOL_VERSION > 760 /* > 1.19.2 */ && PROTOCOL_VERSION < 778 /* < 26.4 */
         case BrigadierPropertyType::ResourceOrTagKey:
         case BrigadierPropertyType::ResourceKey:
 #endif
 #if PROTOCOL_VERSION > 769 /* > 1.21.4 */
         case BrigadierPropertyType::ResourceSelector:
 #endif
-            return std::make_shared<BrigadierPropertyResourceOrTag>();
+            return std::make_shared<BrigadierPropertyResource>();
+        case BrigadierPropertyType::ScoreHolder:
+            return std::make_shared<BrigadierPropertyScoreHolder>();
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        case BrigadierPropertyType::SlotSource:
+            return std::make_shared<BrigadierPropertyContext>();
+#endif
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
+        case BrigadierPropertyType::String:
+            return std::make_shared<BrigadierPropertyString>();
+#endif
+#if PROTOCOL_VERSION > 761 /* > 1.19.3 */
+        case BrigadierPropertyType::Time:
+            return std::make_shared<BrigadierPropertyTime>();
+#endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        case BrigadierPropertyType::Vec2:
+        case BrigadierPropertyType::Vec3:
+            return std::make_shared<BrigadierPropertyVec>();
+#endif
         default:
             return std::make_shared<BrigadierPropertyNone>();
         }

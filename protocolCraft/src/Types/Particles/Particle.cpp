@@ -34,6 +34,10 @@
 #include "protocolCraft/Types/Particles/GeyserBaseParticleOptions.hpp"
 #include "protocolCraft/Types/Particles/GeyserParticleOptions.hpp"
 #endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+#include "protocolCraft/Types/Particles/BubbleColumnUpParticleOption.hpp"
+#include "protocolCraft/Types/Particles/WaterCurrentDownParticleOption.hpp"
+#endif
 
 #if PROTOCOL_VERSION > 772 /* > 1.21.8 */
 #include "protocolCraft/Types/Particles/ExplosionParticleInfo.hpp" // Not a particle info type, used in ClientboundExplodePacket
@@ -81,6 +85,10 @@ namespace ProtocolCraft
 #if PROTOCOL_VERSION > 775 /* > 26.1.2 */
     DEFINE_NETWORK_TYPE(GeyserBaseParticleOptions);
     DEFINE_NETWORK_TYPE(GeyserParticleOptions);
+#endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+    DEFINE_NETWORK_TYPE(BubbleColumnUpParticleOption);
+    DEFINE_NETWORK_TYPE(WaterCurrentDownParticleOption);
 #endif
 
 #if PROTOCOL_VERSION > 772 /* > 1.21.8 */
@@ -154,6 +162,12 @@ namespace ProtocolCraft
         case ParticleType::Geyser:
         case ParticleType::GeyserPlume:
             return std::make_shared<GeyserParticleOptions>();
+#endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        case ParticleType::BubbleColumnUp:
+            return std::make_shared<BubbleColumnUpParticleOption>();
+        case ParticleType::CurrentDown:
+            return std::make_shared<WaterCurrentDownParticleOption>();
 #endif
 #else //1.12.2
         case ParticleType::Blockcrack:

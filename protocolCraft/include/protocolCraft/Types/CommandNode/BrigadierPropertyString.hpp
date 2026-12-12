@@ -1,4 +1,4 @@
-#if PROTOCOL_VERSION > 344 /* > 1.12.2 */
+#if PROTOCOL_VERSION > 344 /* > 1.12.2 */ && PROTOCOL_VERSION < 778 /* < 26.4 */
 #pragma once
 
 #include "protocolCraft/Types/CommandNode/BrigadierProperty.hpp"

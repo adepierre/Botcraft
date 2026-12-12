@@ -9,6 +9,9 @@ namespace ProtocolCraft
     {
         class DataComponentTypeTooltipDisplay : public DataComponentType
         {
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+            SERIALIZED_FIELD(SplitLines, bool);
+#endif
             SERIALIZED_FIELD(HideTooltip, bool);
             SERIALIZED_FIELD(HiddenComponents, Internal::DiffType<std::vector<DataComponentTypes>, std::vector<VarInt>>);
 

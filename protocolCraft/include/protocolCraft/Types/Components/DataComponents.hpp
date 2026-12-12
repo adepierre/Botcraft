@@ -94,6 +94,9 @@ namespace ProtocolCraft
             BlockTransformer,
             VillagerFood,
 #endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+            DispenseBehavior,
+#endif
             StoredEnchantments,
 #if PROTOCOL_VERSION > 774 /* > 1.21.11 */
             Dye,

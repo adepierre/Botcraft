@@ -1,4 +1,4 @@
-#if PROTOCOL_VERSION > 758 /* > 1.18.2 */
+#if PROTOCOL_VERSION > 758 /* > 1.18.2 */ && PROTOCOL_VERSION < 778 /* < 26.4 */
 #pragma once
 
 #include "protocolCraft/NetworkType.hpp"

@@ -44,6 +44,9 @@
 #if PROTOCOL_VERSION > 763 /* > 1.20.1 */
 #include "protocolCraft/Packets/Login/Serverbound/ServerboundLoginAcknowledgedPacket.hpp"
 #endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+#include "protocolCraft/Packets/Login/Serverbound/ServerboundOptionsAppliedPacket.hpp"
+#endif
 
 // Play
 #if PROTOCOL_VERSION > 47 /* > 1.8.9 */
@@ -282,6 +285,10 @@ namespace ProtocolCraft
 #if PROTOCOL_VERSION > 765 /* > 1.20.4 */
         ,
         ServerboundCookieResponseLoginPacket
+#endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        ,
+        ServerboundOptionsAppliedPacket
 #endif
     >;
 

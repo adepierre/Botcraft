@@ -284,6 +284,9 @@ namespace ProtocolCraft
             case DataComponentTypes::Recipes:
             case DataComponentTypes::Lock:
             case DataComponentTypes::ContainerLoot:
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+            case DataComponentTypes::DispenseBehavior:
+#endif
                 // Component with no network serializer specified fallback to NBT
                 return std::make_shared<DataComponentTypeDefault>();
             case DataComponentTypes::BaseColor:

@@ -54,7 +54,7 @@
 #if PROTOCOL_VERSION < 739 /* < 1.16.2 */
 #include "protocolCraft/Types/Record.hpp"
 #endif
-#if PROTOCOL_VERSION > 758 /* > 1.18.2 */
+#if PROTOCOL_VERSION > 758 /* > 1.18.2 */ && PROTOCOL_VERSION < 778 /* < 26.4 */
 #include "protocolCraft/Types/SaltSignature.hpp"
 #endif
 #if PROTOCOL_VERSION > 766 /* > 1.20.6 */
@@ -213,7 +213,7 @@ namespace ProtocolCraft
 #if PROTOCOL_VERSION < 739 /* < 1.16.2 */
     DEFINE_NETWORK_TYPE(Record);
 #endif
-#if PROTOCOL_VERSION > 758 /* > 1.18.2 */
+#if PROTOCOL_VERSION > 758 /* > 1.18.2 */ && PROTOCOL_VERSION < 778 /* < 26.4 */
     DEFINE_NETWORK_TYPE(SaltSignature);
 #endif
 #if PROTOCOL_VERSION > 766 /* > 1.20.6 */

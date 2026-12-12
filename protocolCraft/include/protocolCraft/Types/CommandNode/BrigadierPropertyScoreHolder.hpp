@@ -7,7 +7,11 @@ namespace ProtocolCraft
 {
     class BrigadierPropertyScoreHolder : public BrigadierProperty
     {
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
         SERIALIZED_FIELD(Flags, char);
+#else
+        SERIALIZED_FIELD(Flags, bool);
+#endif
 
         DECLARE_READ_WRITE_SERIALIZE;
     };

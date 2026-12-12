@@ -1,9 +1,14 @@
 #pragma once
 #include "protocolCraft/BasePacket.hpp"
 
-#if PROTOCOL_VERSION > 758 /* > 1.18.2 */
+#if PROTOCOL_VERSION > 758 /* > 1.18.2 */ && PROTOCOL_VERSION < 778 /* < 26.4 */
 #include "protocolCraft/Types/SaltSignature.hpp"
 #endif
+
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+#include <array>
+#endif
+#include <vector>
 
 namespace ProtocolCraft
 {
@@ -12,6 +17,7 @@ namespace ProtocolCraft
     public:
         static constexpr std::string_view packet_name = "Key";
 
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
         SERIALIZED_FIELD(KeyBytes, std::vector<unsigned char>);
 #if PROTOCOL_VERSION < 759 /* < 1.19 */
         SERIALIZED_FIELD(Nonce, std::vector<unsigned char>);
@@ -24,6 +30,10 @@ namespace ProtocolCraft
         SERIALIZED_FIELD_WITHOUT_GETTER_SETTER(SaltSignature, Internal::Conditioned<ProtocolCraft::SaltSignature, &THIS::HasSaltSignature>);
 #else
         SERIALIZED_FIELD(EncryptedChallenge, std::vector<unsigned char>);
+#endif
+#else
+        SERIALIZED_FIELD(ClientKey, std::vector<unsigned char>);
+        SERIALIZED_FIELD(Signature, std::array<unsigned char, 32>);
 #endif
 
         DECLARE_READ_WRITE_SERIALIZE;

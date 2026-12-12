@@ -63,6 +63,9 @@ namespace ProtocolCraft
         EntityEffect,
         ExplosionEmitter,
         Explosion,
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        Freezing,
+#endif
 #if PROTOCOL_VERSION > 764 /* > 1.20.2 */
         Gust,
 #if PROTOCOL_VERSION < 766 /* < 1.20.5 */
@@ -136,7 +139,9 @@ namespace ProtocolCraft
 #if PROTOCOL_VERSION > 765 /* > 1.20.4 */
         ItemCobweb,
 #endif
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
         ItemSnowball,
+#endif
         LargeSmoke,
         Lava,
         Mycelium,

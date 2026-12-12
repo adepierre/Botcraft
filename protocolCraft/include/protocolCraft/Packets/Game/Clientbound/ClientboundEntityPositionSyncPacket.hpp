@@ -23,6 +23,9 @@ namespace ProtocolCraft
         SERIALIZED_FIELD(YRot, float);
         SERIALIZED_FIELD(XRot, float);
 #endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        SERIALIZED_FIELD(YHeadRot, float);
+#endif
         SERIALIZED_FIELD(OnGround, bool);
 
         DECLARE_READ_WRITE_SERIALIZE;

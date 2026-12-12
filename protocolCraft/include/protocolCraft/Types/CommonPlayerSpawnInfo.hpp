@@ -19,7 +19,9 @@ namespace ProtocolCraft
         SERIALIZED_FIELD(DimensionType, VarInt);
 #endif
         SERIALIZED_FIELD(Dimension, Identifier);
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
         SERIALIZED_FIELD(Seed, long long int);
+#endif
 #if PROTOCOL_VERSION < 777 /* < 26.3 */
         SERIALIZED_FIELD(GameType, unsigned char);
         SERIALIZED_FIELD(PreviousGameType, unsigned char);
@@ -27,7 +29,9 @@ namespace ProtocolCraft
         SERIALIZED_FIELD(GameType, VarInt);
         SERIALIZED_FIELD(PreviousGameType, OptionalVarInt);
 #endif
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
         SERIALIZED_FIELD(IsDebug, bool);
+#endif
         SERIALIZED_FIELD(IsFlat, bool);
         SERIALIZED_FIELD(LastDeathLocation, std::optional<GlobalPos>);
         SERIALIZED_FIELD(PortalCooldown, VarInt);
