@@ -19,6 +19,9 @@ namespace Botcraft
 {
     class TCP_Com;
     class Authentifier;
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+    class AESEncrypter;
+#endif
 
     class NetworkManager : public ProtocolCraft::Handler
     {
@@ -64,15 +67,27 @@ namespace Botcraft
         void WaitForNewPackets();
         void ProcessPacket(const std::vector<unsigned char>& bytes);
         void OnNewRawData(std::vector<unsigned char> bytes);
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        void ApplyPendingOptions(const unsigned char options);
+#endif
 
 
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
         virtual void Handle(ProtocolCraft::ClientboundLoginCompressionPacket& packet) override;
+#else
+        virtual void Handle(ProtocolCraft::ClientboundSetupCompressionPacket& packet) override;
+#endif
 #if PROTOCOL_VERSION < 768 /* < 1.21.2 */
         virtual void Handle(ProtocolCraft::ClientboundGameProfilePacket& packet) override;
 #else
         virtual void Handle(ProtocolCraft::ClientboundLoginFinishedPacket& packet) override;
 #endif
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
         virtual void Handle(ProtocolCraft::ClientboundHelloPacket& packet) override;
+#else
+        virtual void Handle(ProtocolCraft::ClientboundKeyPacket& packet) override;
+        virtual void Handle(ProtocolCraft::ClientboundApplyOptionsPacket& packet) override;
+#endif
         virtual void Handle(ProtocolCraft::ClientboundKeepAlivePacket& packet) override;
 #if PROTOCOL_VERSION > 754 /* > 1.16.5 */
         virtual void Handle(ProtocolCraft::ClientboundPingPacket& packet) override;
@@ -115,6 +130,10 @@ namespace Botcraft
         std::mutex mutex_process;
         std::condition_variable process_condition;
         std::atomic<int> compression;
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        int pending_compression = -1;
+        std::shared_ptr<AESEncrypter> pending_encrypter;
+#endif
 
         std::mutex mutex_send;
         std::mutex chat_mutex;

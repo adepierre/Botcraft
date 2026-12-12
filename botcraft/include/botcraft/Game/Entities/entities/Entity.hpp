@@ -290,6 +290,10 @@ namespace Botcraft
 #if PROTOCOL_VERSION > 775 /* > 26.1.2 */
         virtual bool IsAbstractCubeMob() const;
 #endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        virtual bool IsRangedZombie() const;
+        virtual bool IsThrowableBallProjectile() const;
+#endif
 
 
         // Factory stuff
@@ -498,6 +502,9 @@ namespace Botcraft
 #if PROTOCOL_VERSION > 758 /* > 1.18.2 */
         Frog,
 #endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        Frostbite,
+#endif
 #if PROTOCOL_VERSION > 761 /* > 1.19.3 */
         MinecartFurnace,
 #endif
@@ -520,6 +527,9 @@ namespace Botcraft
 #endif
         Horse,
         Husk,
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        IceBall,
+#endif
         Illusioner,
 #if PROTOCOL_VERSION > 761 /* > 1.19.3 */
         Interaction,

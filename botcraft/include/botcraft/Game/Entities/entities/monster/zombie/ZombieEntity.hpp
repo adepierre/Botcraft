@@ -16,6 +16,9 @@ namespace Botcraft
 #if PROTOCOL_VERSION > 340 /* > 1.12.2 */
             std::string_view("data_drowned_conversion_id"),
 #endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+            std::string_view("data_frostbite_conversion_id"),
+#endif
         };
     protected:
         static constexpr int metadata_count = static_cast<int>(metadata_names.size());
@@ -45,6 +48,9 @@ namespace Botcraft
 #if PROTOCOL_VERSION > 340 /* > 1.12.2 */
         bool GetDataDrownedConversionId() const;
 #endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        bool GetDataFrostbiteConversionId() const;
+#endif
 
         void SetDataBabyId(const bool data_baby_id);
         void SetDataSpecialTypeId(const int data_special_type_id);
@@ -53,6 +59,9 @@ namespace Botcraft
 #endif
 #if PROTOCOL_VERSION > 340 /* > 1.12.2 */
         void SetDataDrownedConversionId(const bool data_drowned_conversion_id);
+#endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        void SetDataFrostbiteConversionId(const bool data_frostbite_conversion_id);
 #endif
 
         // Attribute stuff

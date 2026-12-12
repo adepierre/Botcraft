@@ -70,7 +70,7 @@ TEST_CASE("dig pickaxe")
 #else
         MinecraftServer::GetInstance().SendLine("effect " + botname + " haste 99999 1");
 #endif
-        MinecraftServer::GetInstance().WaitLine(".*?: (?:Applied effect Haste|Given Haste \\(ID [0-9]+\\)(?: \\* [0-9]+)?) to " + botname + ".*", 5000);
+        MinecraftServer::GetInstance().WaitLine(".*?: (?:Applied 1 effect\\(s\\)|Applied effect Haste|Given Haste \\(ID [0-9]+\\)(?: \\* [0-9]+)?) to " + botname + ".*", 5000);
 
         CHECK(Botcraft::Utilities::WaitForCondition([&]() {
             for (const Botcraft::EntityEffect& effect : bot->GetLocalPlayer()->GetEffects())
@@ -140,7 +140,7 @@ TEST_CASE("dig underwater")
 #else
         MinecraftServer::GetInstance().SendLine("effect " + botname + " haste 99999 1");
 #endif
-        MinecraftServer::GetInstance().WaitLine(".*?: (?:Applied effect Haste|Given Haste \\(ID [0-9]+\\)(?: \\* [0-9]+)?) to " + botname + ".*", 5000);
+        MinecraftServer::GetInstance().WaitLine(".*?: (?:Applied 1 effect\\(s\\)|Applied effect Haste|Given Haste \\(ID [0-9]+\\)(?: \\* [0-9]+)?) to " + botname + ".*", 5000);
 
         CHECK(Botcraft::Utilities::WaitForCondition([&]() {
             for (const Botcraft::EntityEffect& effect : bot->GetLocalPlayer()->GetEffects())

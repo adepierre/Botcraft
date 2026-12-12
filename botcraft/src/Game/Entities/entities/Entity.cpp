@@ -276,6 +276,10 @@
 #if PROTOCOL_VERSION > 776 /* > 26.2 */
 #include "botcraft/Game/Entities/entities/decoration/CushionEntity.hpp"
 #endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+#include "botcraft/Game/Entities/entities/monster/zombie/FrostbiteEntity.hpp"
+#include "botcraft/Game/Entities/entities/projectile/throwableitemprojectile/IceBallEntity.hpp"
+#endif
 
 #include <stdexcept>
 
@@ -1566,6 +1570,17 @@ namespace Botcraft
         return false;
     }
 #endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+    bool Entity::IsRangedZombie() const
+    {
+        return false;
+    }
+
+    bool Entity::IsThrowableBallProjectile() const
+    {
+        return false;
+    }
+#endif
 
 
     std::shared_ptr<Entity> Entity::CreateEntity(const EntityType type)
@@ -1739,6 +1754,10 @@ namespace Botcraft
         case EntityType::Frog:
             return std::make_shared<FrogEntity>();
 #endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        case EntityType::Frostbite:
+            return std::make_shared<FrostbiteEntity>();
+#endif
         case EntityType::Ghast:
             return std::make_shared<GhastEntity>();
 #if PROTOCOL_VERSION > 770 /* > 1.21.5 */
@@ -1765,6 +1784,10 @@ namespace Botcraft
             return std::make_shared<HorseEntity>();
         case EntityType::Husk:
             return std::make_shared<HuskEntity>();
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        case EntityType::IceBall:
+            return std::make_shared<IceBallEntity>();
+#endif
         case EntityType::Illusioner:
             return std::make_shared<IllusionerEntity>();
 #if PROTOCOL_VERSION > 761 /* > 1.19.3 */

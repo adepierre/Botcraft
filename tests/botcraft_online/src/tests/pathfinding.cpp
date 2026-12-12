@@ -297,7 +297,7 @@ TEST_CASE("speed pathfinding")
 #else
         MinecraftServer::GetInstance().SendLine("effect " + botname + " speed 99999 " + std::to_string(speed_effect - 1));
 #endif
-        MinecraftServer::GetInstance().WaitLine(".*?: (?:Applied effect Speed|Given Speed \\(ID [0-9]+\\)(?: \\* [0-9]+)?) to " + botname + ".*", 5000);
+        MinecraftServer::GetInstance().WaitLine(".*?: (?:Applied 1 effect\\(s\\)|Applied effect Speed|Given Speed \\(ID [0-9]+\\)(?: \\* [0-9]+)?) to " + botname + ".*", 5000);
 
         CHECK(Botcraft::Utilities::WaitForCondition([&]() {
             for (const Botcraft::EntityEffect& effect : local_player->GetEffects())

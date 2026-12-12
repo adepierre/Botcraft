@@ -35,7 +35,11 @@ namespace Botcraft
         bool AuthMCToken(const std::string& mc_token);
 
         // Join a server after encryption request
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
         bool JoinServer(const std::string& server_id, const std::vector<unsigned char>& shared_secret, const std::vector<unsigned char>& server_public_key) const;
+#else
+        bool JoinServer(const std::string& server_hash) const;
+#endif
 
         const std::string& GetPlayerDisplayName() const;
         const std::array<unsigned char, 16>& GetPlayerUUID() const;

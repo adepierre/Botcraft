@@ -236,7 +236,7 @@ namespace Botcraft
                 static_cast<double>(packet.GetKnockbackY()),
                 static_cast<double>(packet.GetKnockbackZ())
             ));
-#else
+#elif PROTOCOL_VERSION < 778 /* < 26.4 */
             if (packet.GetPlayerKnockback().has_value())
             {
                 entity->AddSpeed(packet.GetPlayerKnockback().value());
@@ -561,6 +561,9 @@ namespace Botcraft
             entity->SetYaw(packet.GetYRot());
             entity->SetPitch(packet.GetXRot());
 #endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+            // TODO: load YHeadRot in the entity
+#endif
             entity->SetOnGround(packet.GetOnGround());
         }
     }
@@ -580,6 +583,18 @@ namespace Botcraft
         entity->SetPosition(step.GetPosition());
         entity->SetYaw(360.0f * step.GetYRot() / 256.0f);
         entity->SetPitch(360.0f * step.GetXRot() / 256.0f);
+    }
+#endif
+
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+    void EntityManager::Handle(ProtocolCraft::ClientboundAddEntityMotionPacket& packet)
+    {
+        std::shared_ptr<Entity> entity = GetEntity(packet.GetEntityId());
+
+        if (entity != nullptr)
+        {
+            entity->SetSpeed(entity->GetSpeed() + packet.GetImpulse());
+        }
     }
 #endif
 }

@@ -123,6 +123,9 @@ namespace Botcraft
         case InventoryType::Crafting:
             return 10;
         case InventoryType::ShulkerBox:
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        case InventoryType::Jukebox:
+#endif
             return 27;
         case InventoryType::Generic9x1:
         case InventoryType::Generic9x2:

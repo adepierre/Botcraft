@@ -85,7 +85,9 @@ namespace Botcraft
 #else
         const Biome* GetBiome(const int x, const int y, const int z) const;
         const Biome* GetBiome(const int i) const;
+#if PROTOCOL_VERSION < 757 /* < 1.18 */
         void SetBiomes(const std::vector<int>& new_biomes);
+#endif
         void SetBiome(const int x, const int y, const int z, const int new_biome);
         void SetBiome(const int i, const int new_biome);
 #endif

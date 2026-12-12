@@ -187,7 +187,11 @@ namespace Botcraft
 #endif
     }
 
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
     bool Authentifier::JoinServer(const std::string& server_id, const std::vector<unsigned char>& shared_secret, const std::vector<unsigned char>& server_public_key) const
+#else
+    bool Authentifier::JoinServer(const std::string& server_hash) const
+#endif
     {
 #ifndef USE_ENCRYPTION
         return false;
@@ -198,6 +202,7 @@ namespace Botcraft
             return false;
         }
 
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
         SHA_CTX sha_context;
         SHA1_Init(&sha_context);
 
@@ -254,6 +259,7 @@ namespace Botcraft
         {
             server_hash = "-" + server_hash;
         }
+#endif
 
         // Prepare the data to send to the server
         const Json::Value data = {

@@ -113,9 +113,12 @@ namespace Botcraft
 
 #if PROTOCOL_VERSION < 552 /* < 1.15 */
         biomes = std::vector<unsigned char>(CHUNK_WIDTH * CHUNK_WIDTH, 0);
-#else
+#elif PROTOCOL_VERSION < 778 /* < 26.4 */
         // Each section has 64 biomes, one for each 4*4*4 cubes
         biomes = std::vector<unsigned char>(64 * height / SECTION_HEIGHT, 0);
+#else
+        // One biome per block
+        biomes = std::vector<unsigned char>(CHUNK_WIDTH * CHUNK_WIDTH * height, 0);
 #endif
         sections = std::vector<std::unique_ptr<Section> >(height / SECTION_HEIGHT);
 
@@ -467,14 +470,20 @@ namespace Botcraft
                 }
             }
 
-            const std::vector<int> biomes = ReadPalettedContainer(iter, length, SECTION_HEIGHT / 4 * CHUNK_WIDTH / 4 * CHUNK_WIDTH / 4, 1, 3);
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
+            const int biomes_per_section = SECTION_HEIGHT / 4 * CHUNK_WIDTH / 4 * CHUNK_WIDTH / 4;
+            const std::vector<int> biomes = ReadPalettedContainer(iter, length, biomes_per_section, 1, 3);
+#else
+            const int biomes_per_section = SECTION_HEIGHT * CHUNK_WIDTH * CHUNK_WIDTH;
+            const std::vector<int> biomes = ReadPalettedContainer(iter, length, biomes_per_section, 1, 8);
+#endif
             if (biomes.empty())
             {
                 return;
             }
             for (size_t i = 0; i < biomes.size(); ++i)
             {
-                SetBiome(sectionY * SECTION_HEIGHT / 4 * CHUNK_WIDTH / 4 * CHUNK_WIDTH / 4 + static_cast<int>(i), biomes[i]);
+                SetBiome(sectionY * biomes_per_section + static_cast<int>(i), biomes[i]);
             }
         }
 #if USE_GUI
@@ -765,8 +774,12 @@ namespace Botcraft
 #else
     const Biome* Chunk::GetBiome(const int x, const int y, const int z) const
     {
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
         // y / 4 * 16 + z / 4 * 4 + x / 4
         return GetBiome((((y - min_y) >> 2) & 63) << 4 | ((z >> 2) & 3) << 2 | ((x >> 2) & 3));
+#else
+        return GetBiome(((y - min_y) * CHUNK_WIDTH + z) * CHUNK_WIDTH + x);
+#endif
     }
 
     const Biome* Chunk::GetBiome(const int i) const
@@ -779,6 +792,7 @@ namespace Botcraft
         return AssetsManager::getInstance().GetBiome(biomes[i]);
     }
 
+#if PROTOCOL_VERSION < 757 /* < 1.18 */
     void Chunk::SetBiomes(const std::vector<int>& new_biomes)
     {
         if (new_biomes.size() != 64 * height / SECTION_HEIGHT)
@@ -796,11 +810,16 @@ namespace Botcraft
         modified_since_last_rendered = true;
 #endif
     }
+#endif
 
     void Chunk::SetBiome(const int x, const int y, const int z, const int new_biome)
     {
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
         // y / 4 * 16 + z / 4 * 4 + x / 4
         SetBiome((((y - min_y) >> 2) & 63) << 4 | ((z >> 2) & 3) << 2 | ((x >> 2) & 3), new_biome);
+#else
+        SetBiome(((y - min_y) * CHUNK_WIDTH + z) * CHUNK_WIDTH + x, new_biome);
+#endif
     }
 
     void Chunk::SetBiome(const int i, const int new_biome)
@@ -831,14 +850,20 @@ namespace Botcraft
         size_t length = data.size();
         for (int section_y = 0; section_y < height / SECTION_HEIGHT; ++section_y)
         {
-            std::vector<int> biomes = ReadPalettedContainer(iter, length, SECTION_HEIGHT / 4 * CHUNK_WIDTH / 4 * CHUNK_WIDTH / 4, 1, 3);
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
+            const int biomes_per_section = SECTION_HEIGHT / 4 * CHUNK_WIDTH / 4 * CHUNK_WIDTH / 4;
+            const std::vector<int> biomes = ReadPalettedContainer(iter, length, biomes_per_section, 1, 3);
+#else
+            const int biomes_per_section = SECTION_HEIGHT * CHUNK_WIDTH * CHUNK_WIDTH;
+            const std::vector<int> biomes = ReadPalettedContainer(iter, length, biomes_per_section, 1, 8);
+#endif
             if (biomes.empty())
             {
                 return;
             }
             for (size_t i = 0; i < biomes.size(); ++i)
             {
-                SetBiome(section_y * SECTION_HEIGHT / 4 * CHUNK_WIDTH / 4 * CHUNK_WIDTH / 4 + static_cast<int>(i), biomes[i]);
+                SetBiome(section_y * biomes_per_section + static_cast<int>(i), biomes[i]);
             }
         }
     }

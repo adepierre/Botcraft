@@ -1,5 +1,6 @@
 #include <functional>
 #include <optional>
+#include <stdexcept>
 #include <utility>
 
 #include "botcraft/Game/Enums.hpp"
@@ -444,11 +445,45 @@ namespace Botcraft
         process_condition.notify_all();
     }
 
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+    void NetworkManager::ApplyPendingOptions(const unsigned char options)
+    {
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        if (options & 0x01)
+        {
+#ifdef USE_ENCRYPTION
+            if (pending_encrypter == nullptr)
+            {
+                throw std::runtime_error("Server asked to enable encryption without sending the keys to setup the encrypter first");
+            }
+            com->SetEncrypter(pending_encrypter);
+            pending_encrypter = nullptr;
+#else
+            throw std::runtime_error("Your version of botcraft doesn't support encryption. Either run your server with online-mode=false or recompile botcraft");
+#endif
+        }
 
+        if (options & 0x02)
+        {
+            compression = pending_compression;
+            pending_compression = -1;
+        }
+#endif
+    }
+#endif
+
+
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
     void NetworkManager::Handle(ClientboundLoginCompressionPacket& packet)
     {
         compression = packet.GetCompressionThreshold();
     }
+#else
+    void NetworkManager::Handle(ProtocolCraft::ClientboundSetupCompressionPacket& packet)
+    {
+        pending_compression = packet.GetCompressionThreshold();
+    }
+#endif
 
 #if PROTOCOL_VERSION < 768 /* < 1.21.2 */
     void NetworkManager::Handle(ClientboundGameProfilePacket& packet)
@@ -460,8 +495,11 @@ namespace Botcraft
         state = ConnectionState::Play;
 #else
         state = ConnectionState::Configuration;
-        std::shared_ptr<ServerboundLoginAcknowledgedPacket> login_ack_packet = std::make_shared<ServerboundLoginAcknowledgedPacket>();
-        Send(login_ack_packet);
+        Send(std::make_shared<ServerboundLoginAcknowledgedPacket>());
+
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        ApplyPendingOptions(packet.GetOptions());
+#endif
 
         std::shared_ptr<ServerboundCustomPayloadConfigurationPacket> custom_payload_packet = std::make_shared<ServerboundCustomPayloadConfigurationPacket>();
         custom_payload_packet->SetIdentifier("minecraft:brand");
@@ -469,6 +507,16 @@ namespace Botcraft
         WriteData<std::string>("vanilla", payload);
         custom_payload_packet->SetRawData(payload);
         Send(custom_payload_packet);
+
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        // Just like a vanilla client, declare no mod
+        std::shared_ptr<ServerboundCustomPayloadConfigurationPacket> mod_list_packet = std::make_shared<ServerboundCustomPayloadConfigurationPacket>();
+        mod_list_packet->SetIdentifier("minecraft:mod_list");
+        std::vector<unsigned char> mod_list_payload;
+        WriteData<VarInt>(0, mod_list_payload);
+        mod_list_packet->SetRawData(mod_list_payload);
+        Send(mod_list_packet);
+#endif
 
         std::shared_ptr<ServerboundClientInformationConfigurationPacket> client_info_packet = std::make_shared<ServerboundClientInformationConfigurationPacket>();
         ClientInformation info;
@@ -487,6 +535,7 @@ namespace Botcraft
 #endif
     }
 
+#if PROTOCOL_VERSION < 778 /* < 26.4 */
     void NetworkManager::Handle(ClientboundHelloPacket& packet)
     {
         if (authentifier == nullptr
@@ -554,6 +603,52 @@ namespace Botcraft
         throw std::runtime_error("Your version of botcraft doesn't support encryption. Either run your server with online-mode=false or recompile botcraft");
 #endif
     }
+#else
+    void NetworkManager::Handle(ProtocolCraft::ClientboundKeyPacket& packet)
+    {
+        if (authentifier == nullptr && packet.GetShouldAuthenticate())
+        {
+            throw std::runtime_error("Authentication asked while no valid account has been provided, make sure to connect with a valid Microsoft Account, or to a server with online-mode=false");
+        }
+#ifdef USE_ENCRYPTION
+        std::shared_ptr<AESEncrypter> encrypter = std::make_shared<AESEncrypter>();
+        std::vector<unsigned char> client_key;
+        std::array<unsigned char, 32> signature;
+        std::string server_hash;
+        encrypter->Init(
+            packet.GetServerKey(),
+            packet.GetServerId(),
+            name,
+            packet.GetSalt(),
+            packet.GetShouldAuthenticate(),
+            client_key,
+            signature,
+            server_hash
+        );
+
+        if (packet.GetShouldAuthenticate())
+        {
+            authentifier->JoinServer(server_hash);
+        }
+
+        // Encryption is delayed until the server tells us to enable it
+        pending_encrypter = encrypter;
+
+        std::shared_ptr<ServerboundKeyPacket> response_packet = std::make_shared<ServerboundKeyPacket>();
+        response_packet->SetClientKey(client_key);
+        response_packet->SetSignature(signature);
+        Send(response_packet);
+#else
+        throw std::runtime_error("Your version of botcraft doesn't support encryption. Either run your server with online-mode=false or recompile botcraft");
+#endif
+    }
+
+    void NetworkManager::Handle(ProtocolCraft::ClientboundApplyOptionsPacket& packet)
+    {
+        Send(std::make_shared<ServerboundOptionsAppliedPacket>());
+        ApplyPendingOptions(packet.GetOptions());
+    }
+#endif
 
     void NetworkManager::Handle(ClientboundKeepAlivePacket& packet)
     {

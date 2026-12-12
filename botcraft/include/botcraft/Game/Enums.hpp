@@ -196,6 +196,9 @@ namespace Botcraft
         DropItem,
         ShootArrow,
         FinishEating = ShootArrow,
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        CancelUseItem,
+#endif
         SwapItemHand,
 #if PROTOCOL_VERSION > 773 /* > 1.21.10 */
         Stab,
@@ -235,6 +238,9 @@ namespace Botcraft
         Generic3x3,
 #if PROTOCOL_VERSION > 764 /* > 1.20.2 */
         Crafter3x3,
+#endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        Jukebox,
 #endif
         Anvil,
         Beacon,
@@ -382,6 +388,9 @@ namespace Botcraft
 #endif
 #if PROTOCOL_VERSION > 773 /* > 1.21.10 */
         BreathOfTheNautilus,
+#endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        Freezing,
 #endif
     };
 

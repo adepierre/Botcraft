@@ -14,6 +14,9 @@ namespace Botcraft
 #if PROTOCOL_VERSION > 340 /* > 1.12.2 */
         SetDataDrownedConversionId(false);
 #endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        SetDataFrostbiteConversionId(false);
+#endif
 
         // Initialize all attributes with default values
         attributes.insert({ EntityAttribute::Type::FollowRange, EntityAttribute(EntityAttribute::Type::FollowRange, 35.0) });
@@ -63,6 +66,9 @@ namespace Botcraft
 #if PROTOCOL_VERSION > 340 /* > 1.12.2 */
         output["metadata"]["data_drowned_conversion_id"] = GetDataDrownedConversionId();
 #endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        output["metadata"]["data_frostbite_conversion_id"] = GetDataFrostbiteConversionId();
+#endif
 
         output["attributes"]["spawn_reinforcements"] = GetAttributeSpawnReinforcementsChanceValue();
 
@@ -94,6 +100,13 @@ namespace Botcraft
     }
 #endif
 
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+    bool ZombieEntity::GetDataFrostbiteConversionId() const
+    {
+        return GetMetadata<bool>(BOTCRAFT_ENTITY_METADATA_INDEX("data_frostbite_conversion_id"));
+    }
+#endif
+
 
     void ZombieEntity::SetDataBabyId(const bool data_baby_id)
     {
@@ -116,6 +129,13 @@ namespace Botcraft
     void ZombieEntity::SetDataDrownedConversionId(const bool data_drowned_conversion_id)
     {
         SetMetadata(BOTCRAFT_ENTITY_METADATA_INDEX("data_drowned_conversion_id"), data_drowned_conversion_id);
+    }
+#endif
+
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+    void ZombieEntity::SetDataFrostbiteConversionId(const bool data_frostbite_conversion_id)
+    {
+        SetMetadata(BOTCRAFT_ENTITY_METADATA_INDEX("data_frostbite_conversion_id"), data_frostbite_conversion_id);
     }
 #endif
 

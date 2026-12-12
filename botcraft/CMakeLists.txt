@@ -73,6 +73,7 @@ set(botcraft_PUBLIC_HDR
     include/botcraft/Game/Entities/entities/DisplayItemDisplayEntity.hpp
     include/botcraft/Game/Entities/entities/DisplayTextDisplayEntity.hpp
     include/botcraft/Game/Entities/entities/monster/zombie/DrownedEntity.hpp
+    include/botcraft/Game/Entities/entities/monster/zombie/FrostbiteEntity.hpp
     include/botcraft/Game/Entities/entities/monster/ElderGuardianEntity.hpp
     include/botcraft/Game/Entities/entities/boss/enderdragon/EndCrystalEntity.hpp
     include/botcraft/Game/Entities/entities/boss/enderdragon/EnderDragonEntity.hpp
@@ -123,6 +124,7 @@ set(botcraft_PUBLIC_HDR
     include/botcraft/Game/Entities/entities/animal/parrot/ParrotEntity.hpp
     include/botcraft/Game/Entities/entities/monster/PhantomEntity.hpp
     include/botcraft/Game/Entities/entities/monster/zombie/PigZombieEntity.hpp
+    include/botcraft/Game/Entities/entities/monster/zombie/RangedZombieEntity.hpp
     include/botcraft/Game/Entities/entities/animal/pig/PigEntity.hpp
     include/botcraft/Game/Entities/entities/monster/piglin/PiglinEntity.hpp
     include/botcraft/Game/Entities/entities/monster/piglin/PiglinBruteEntity.hpp
@@ -146,6 +148,7 @@ set(botcraft_PUBLIC_HDR
     include/botcraft/Game/Entities/entities/animal/sniffer/SnifferEntity.hpp
     include/botcraft/Game/Entities/entities/animal/golem/SnowGolemEntity.hpp
     include/botcraft/Game/Entities/entities/projectile/throwableitemprojectile/SnowballEntity.hpp
+    include/botcraft/Game/Entities/entities/projectile/throwableitemprojectile/ThrowableBallProjectileEntity.hpp
     include/botcraft/Game/Entities/entities/projectile/arrow/SpectralArrowEntity.hpp
     include/botcraft/Game/Entities/entities/monster/spider/SpiderEntity.hpp
     include/botcraft/Game/Entities/entities/animal/squid/SquidEntity.hpp
@@ -194,6 +197,7 @@ set(botcraft_PUBLIC_HDR
     include/botcraft/Game/Entities/entities/animal/equine/AbstractChestedHorseEntity.hpp
     include/botcraft/Game/Entities/entities/projectile/hurtingprojectile/AbstractHurtingProjectileEntity.hpp
     include/botcraft/Game/Entities/entities/projectile/throwableitemprojectile/AbstractThrownPotionEntity.hpp
+    include/botcraft/Game/Entities/entities/projectile/throwableitemprojectile/IceBallEntity.hpp
     include/botcraft/Game/Entities/entities/MobEntity.hpp
     include/botcraft/Game/Entities/entities/OminousItemSpawnerEntity.hpp
     include/botcraft/Game/Entities/entities/monster/illager/SpellcasterIllagerEntity.hpp
@@ -339,6 +343,7 @@ set(botcraft_SRC
     src/Game/Entities/entities/DisplayItemDisplayEntity.cpp
     src/Game/Entities/entities/DisplayTextDisplayEntity.cpp
     src/Game/Entities/entities/monster/zombie/DrownedEntity.cpp
+    src/Game/Entities/entities/monster/zombie/FrostbiteEntity.cpp
     src/Game/Entities/entities/monster/ElderGuardianEntity.cpp
     src/Game/Entities/entities/boss/enderdragon/EndCrystalEntity.cpp
     src/Game/Entities/entities/boss/enderdragon/EnderDragonEntity.cpp
@@ -389,6 +394,7 @@ set(botcraft_SRC
     src/Game/Entities/entities/animal/parrot/ParrotEntity.cpp
     src/Game/Entities/entities/monster/PhantomEntity.cpp
     src/Game/Entities/entities/monster/zombie/PigZombieEntity.cpp
+    src/Game/Entities/entities/monster/zombie/RangedZombieEntity.cpp
     src/Game/Entities/entities/animal/pig/PigEntity.cpp
     src/Game/Entities/entities/monster/piglin/PiglinEntity.cpp
     src/Game/Entities/entities/monster/piglin/PiglinBruteEntity.cpp
@@ -412,6 +418,7 @@ set(botcraft_SRC
     src/Game/Entities/entities/animal/sniffer/SnifferEntity.cpp
     src/Game/Entities/entities/animal/golem/SnowGolemEntity.cpp
     src/Game/Entities/entities/projectile/throwableitemprojectile/SnowballEntity.cpp
+    src/Game/Entities/entities/projectile/throwableitemprojectile/ThrowableBallProjectileEntity.cpp
     src/Game/Entities/entities/projectile/arrow/SpectralArrowEntity.cpp
     src/Game/Entities/entities/monster/spider/SpiderEntity.cpp
     src/Game/Entities/entities/animal/squid/SquidEntity.cpp
@@ -460,6 +467,7 @@ set(botcraft_SRC
     src/Game/Entities/entities/animal/equine/AbstractChestedHorseEntity.cpp
     src/Game/Entities/entities/projectile/hurtingprojectile/AbstractHurtingProjectileEntity.cpp
     src/Game/Entities/entities/projectile/throwableitemprojectile/AbstractThrownPotionEntity.cpp
+    src/Game/Entities/entities/projectile/throwableitemprojectile/IceBallEntity.cpp
     src/Game/Entities/entities/MobEntity.cpp
     src/Game/Entities/entities/OminousItemSpawnerEntity.cpp
     src/Game/Entities/entities/monster/illager/SpellcasterIllagerEntity.cpp

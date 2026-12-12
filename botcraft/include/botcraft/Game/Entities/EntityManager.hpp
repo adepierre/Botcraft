@@ -72,6 +72,9 @@ namespace Botcraft
         virtual void Handle(ProtocolCraft::ClientboundEntityPositionSyncPacket& packet) override;
         virtual void Handle(ProtocolCraft::ClientboundMoveMinecartPacket& packet) override;
 #endif
+#if PROTOCOL_VERSION > 777 /* > 26.3 */
+        virtual void Handle(ProtocolCraft::ClientboundAddEntityMotionPacket& packet) override;
+#endif
 
 
     private:
