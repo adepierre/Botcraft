@@ -455,6 +455,9 @@ def setup_client(base_folder: str, manifest: dict, patcher: str, java_exe: str, 
     # Add a few extra parameters
     jvm_args.append("-Xmx1024M")
     jvm_args.append("-Xms1024M")
+    if version >= str_to_tuple_version("26.4"):
+        # 26.4+ skips CPU vulkan devices
+        jvm_args.append("-Drenderpearl.vulkan.allowcpudevice=true")
 
     jvm_args_vals = {
         "logpath": os.path.basename(log_file_path),

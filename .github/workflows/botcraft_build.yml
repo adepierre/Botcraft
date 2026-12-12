@@ -84,6 +84,7 @@ jobs:
         env:
           PYTHONUNBUFFERED: 1
           XVFBCMD: ${{ runner.os == 'Linux' && 'xvfb-run' || '' }}
+          SDL_VIDEO_FORCE_EGL: ${{ runner.os == 'Linux' && '1' || '0' }}
 
       - name: Notify issue if collection failed
         if: ${{ steps.collect.outcome != 'success' && inputs.issue }}
