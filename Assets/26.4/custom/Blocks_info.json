@@ -15552,6 +15552,16 @@
         },
         {
             "hardness": 0.6,
+            "name": "minecraft:snow_brick_stairs",
+            "render": "block",
+            "solid": true,
+            "transparent": true,
+            "tools": [
+                "shovel"
+            ]
+        },
+        {
+            "hardness": 0.6,
             "name": "minecraft:snow_brick_wall",
             "render": "block",
             "solid": true,
