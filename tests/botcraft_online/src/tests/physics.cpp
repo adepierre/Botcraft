@@ -9,6 +9,7 @@
 #include <botcraft/Utilities/SleepUtilities.hpp>
 #include <botcraft/Version.hpp>
 
+#include <algorithm>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -41,7 +42,11 @@ namespace
             {
                 return;
             }
-            for (const std::filesystem::directory_entry& f : std::filesystem::directory_iterator(base_trajectory_folder_vanilla))
+            std::vector<std::filesystem::directory_entry> entries = std::vector<std::filesystem::directory_entry>(std::filesystem::directory_iterator(base_trajectory_folder_vanilla), std::filesystem::directory_iterator());
+            std::sort(entries.begin(), entries.end(), [](const std::filesystem::directory_entry& a, const std::filesystem::directory_entry& b) {
+                return a.path().filename().string() < b.path().filename().string();
+            });
+            for (const std::filesystem::directory_entry& f : entries)
             {
                 if (!f.is_regular_file())
                 {

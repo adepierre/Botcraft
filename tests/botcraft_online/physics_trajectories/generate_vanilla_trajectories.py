@@ -1,9 +1,12 @@
 import argparse
+import gzip
+import io
 import json
 import os
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import threading
 import time
@@ -22,6 +25,59 @@ MCP_URL = "https://raw.githubusercontent.com/MinecraftForge/MCPConfig/master/ver
 PLAYER_NAME = "PhysicsBuddy"
 VERBOSE_SERVER = False
 INPUTS_KEYS = ["forward", "left", "backward", "right", "jump", "sneak", "sprint", "yRot", "xRot"]
+SPACING = [3, 0, 3]
+
+def read_structure_size(structures_folder: str, structure_name: str) -> List[int]:
+    path = os.path.join(structures_folder, structure_name + ".nbt")
+    if not os.path.exists(path):
+        path = os.path.join(structures_folder, "_default.nbt")
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    if raw[:2] == b"\x1f\x8b":
+        raw = gzip.decompress(raw)
+    f = io.BytesIO(raw)
+    def unpack(f, fmt):
+        return struct.unpack(fmt, f.read(struct.calcsize(fmt)))[0]
+    def read_tag(f, tag):
+        match tag:
+            case 1:
+                return unpack(f, ">b")
+            case 2:
+                return unpack(f, ">h")
+            case 3:
+                return unpack(f, ">i")
+            case 4:
+                return unpack(f, ">q")
+            case 5:
+                return unpack(f, ">f")
+            case 6:
+                return unpack(f, ">d")
+            case 7:
+                return list(f.read(unpack(f, ">i")))
+            case 8:
+                return f.read(unpack(f, ">H")).decode("utf-8")
+            case 9:
+                t = unpack(f, ">b")
+                return [read_tag(f, t) for _ in range(unpack(f, ">i"))]
+            case 10:
+                output = {}
+                while True:
+                    t = unpack(f, ">b")
+                    if t == 0:
+                        break
+                    name = f.read(unpack(f, ">H")).decode("utf-8")
+                    output[name] = read_tag(f, t)
+                return output
+            case 11:
+                return [unpack(f, ">i") for _ in range(unpack(f, ">i"))]
+            case 12:
+                return [unpack(f, ">q") for _ in range(unpack(f, ">i"))]
+            case _:
+                raise RuntimeError("Unknown tag type")
+    tag = unpack(f, ">b")
+    name = f.read(unpack(f, ">H")).decode("utf-8")
+    data = read_tag(f, tag)
+    return data["size"]
 
 def str_to_tuple_version(version: str):
     return tuple(int(s) for s in version.split("."))
@@ -549,18 +605,22 @@ def setup_client(base_folder: str, manifest: dict, patcher: str, java_exe: str, 
     print("Client started!")
     return client
 
-def collect_trajectories(server: Server, in_folder: str, out_folder: str, client_folder: str, version: Tuple[int, ...], result_queue: Queue) -> None:
+def collect_trajectories(server: Server, in_folder: str, out_folder: str, client_folder: str, version: Tuple[int, ...], structures_folder: str, result_queue: Queue) -> None:
     try:
         print("Wait for the client to connect to the server...")
         server.wait_regex(f".*? {PLAYER_NAME} joined the game.*", 120)
         print("Collecting trajectories...")
         os.makedirs(out_folder, exist_ok=True)
-        for file in os.listdir(in_folder):
+        header_size = read_structure_size(structures_folder, "_header_running")
+        test_offset = [SPACING[0], 2, 2 * SPACING[2]]
+        for file in sorted(os.listdir(in_folder)):
             print(f"\t{file}")
             path = os.path.join(in_folder, file)
             lines = readlines_version_preprocessor(path, version)
             outpath = os.path.join(out_folder, file.replace(".rawtraj", ".traj"))
             structure_block_name = file[:-len(".rawtraj")].split("#")[0]
+            test_size = read_structure_size(structures_folder, structure_block_name)
+            test_offset[2] = 2 * SPACING[2]
             line_index = 0
             while line_index < len(lines):
                 section_name        = lines[line_index + 0].strip()
@@ -573,6 +633,7 @@ def collect_trajectories(server: Server, in_folder: str, out_folder: str, client
                 for k in INPUTS_KEYS:
                     assert k in csv_key_header
                 line_index += 6
+                test_offset[2] += header_size[2]
                 trajectory_lines = []
                 while line_index < len(lines) and lines[line_index].strip():
                     trajectory_lines.append(lines[line_index])
@@ -583,24 +644,29 @@ def collect_trajectories(server: Server, in_folder: str, out_folder: str, client
                 # Wait for client to be ready
                 while not os.path.exists(os.path.join(client_folder, "ready")):
                     time.sleep(0.25)
-                # Teleport client outside of the test area
-                server.send_command(f"teleport {PLAYER_NAME} 0 2 -5 0 0")
+                structure_block_pos = (test_offset[0], test_offset[1] - 1, test_offset[2])
+                # TP the player to load the area
+                server.send_command(f"gamemode spectator {PLAYER_NAME}")
+                server.wait_regex(f".*? Set {PLAYER_NAME}'s game mode to.*", 5)
+                server.send_command(f"teleport {PLAYER_NAME} {structure_block_pos[0]} {structure_block_pos[1]} {structure_block_pos[2]}")
                 server.wait_regex(f".*?Teleported {PLAYER_NAME} to.*", 5)
-                # TODO: Open structure block to extract dimensions, move next trajectory further on X axis to avoid overwriting the previous one
+                # Wait for a few of ticks to make sure the area is loaded
+                # TODO: find a better way to do that?
+                time.sleep(0.25)
                 # Load structure block
-                set_structure_block_command = "setblock 0 1 0 minecraft:structure_block"
+                set_structure_block_command = f"setblock {structure_block_pos[0]} {structure_block_pos[1]} {structure_block_pos[2]} minecraft:structure_block"
                 if version < str_to_tuple_version("1.13"):
                     set_structure_block_command += " 0 replace "
                 set_structure_block_command += "{" + f"mode:LOAD,name:{structure_block_name},posX:0,posY:1,posZ:0,showboundingbox:1b" + "}"
                 if version > str_to_tuple_version("1.12.2"):
                     set_structure_block_command += " replace"
                 server.send_command(set_structure_block_command)
-                server.wait_regex(".*: Changed the block at 0, 1, 0.*" if version > str_to_tuple_version("1.12.2") else ".*: Block placed.*", 5)
-                server.send_command(f"setblock 0 0 0 minecraft:redstone_block{' 0' if version < str_to_tuple_version('1.13') else ''} replace")
-                server.wait_regex(".*: Changed the block at 0, 0, 0.*" if version > str_to_tuple_version("1.12.2") else ".*: Block placed.*", 5)
+                server.wait_regex(f".*: Changed the block at {structure_block_pos[0]}, {structure_block_pos[1]}, {structure_block_pos[2]}.*" if version > str_to_tuple_version("1.12.2") else ".*: Block placed.*", 5)
+                server.send_command(f"setblock {structure_block_pos[0]} {structure_block_pos[1] + 1} {structure_block_pos[2]} minecraft:redstone_block{' 0' if version < str_to_tuple_version('1.13') else ''} replace")
+                server.wait_regex(f".*: Changed the block at {structure_block_pos[0]}, {structure_block_pos[1] + 1}, {structure_block_pos[2]}.*" if version > str_to_tuple_version("1.12.2") else ".*: Block placed.*", 5)
 
                 # TP the player at the offset location
-                server.send_command(f"teleport {PLAYER_NAME} {' '.join([str(p + float(o)) for p, o in zip([0, 2, 0, 0, 0], tp_offsets)])}")
+                server.send_command(f"teleport {PLAYER_NAME} {test_offset[0] + float(tp_offsets[0])} {test_offset[1] + float(tp_offsets[1])} {test_offset[2] + float(tp_offsets[2])} {tp_offsets[3]} {tp_offsets[4]}")
                 server.wait_regex(f".*?Teleported {PLAYER_NAME} to.*", 5)
                 # Set gamemode to survival to reset any flying mode
                 server.send_command(f"gamemode survival {PLAYER_NAME}")
@@ -640,26 +706,25 @@ def collect_trajectories(server: Server, in_folder: str, out_folder: str, client
                     f.write(";".join(commands_post_run) + "\n")
                     with open(os.path.join(client_folder, "outFile.csv"), "r") as fout:
                         for i, line in enumerate(fout):
+                            fields = line.strip().split(";")
                             if i == 0:
-                                y_pos_index = line.strip().split(";").index("position.y")
+                                x_pos_index = fields.index("position.x")
+                                y_pos_index = fields.index("position.y")
+                                z_pos_index = fields.index("position.z")
                                 f.write(line)
                             else:
-                                splitted = line.strip().split(";")
-                                # Change position.y to save the offset wrt the bottom right corner of the structure
-                                # instead of the absolute position (structure block is at 0,1,0 with a posY of 1)
-                                splitted[y_pos_index] = str(float(splitted[y_pos_index]) - 2.0)
-                                f.write(";".join(splitted) + "\n")
+                                # Change position to save the offset wrt the bottom right corner of the structure
+                                # instead of the absolute position
+                                fields[x_pos_index] = str(float(fields[x_pos_index]) - test_offset[0])
+                                fields[y_pos_index] = str(float(fields[y_pos_index]) - test_offset[1])
+                                fields[z_pos_index] = str(float(fields[z_pos_index]) - test_offset[2])
+                                f.write(";".join(fields) + "\n")
                     f.write("\n")
 
                 # Execute any post-run commands
                 for command, regex in zip(commands_post_run[::2], commands_post_run[1::2]):
                     server.send_command(command.replace("${PLAYER_NAME}", PLAYER_NAME))
                     server.wait_regex(regex.replace("${PLAYER_NAME}", PLAYER_NAME), 5)
-                # Cleanup for next iteration
-                server.send_command(f"setblock 0 1 0 minecraft:air{' 0' if version < str_to_tuple_version('1.13') else ''} replace")
-                server.wait_regex(".*: Changed the block at 0, 1, 0.*" if version > str_to_tuple_version("1.12.2") else ".*: Block placed.*", 5)
-                server.send_command(f"setblock 0 0 0 minecraft:air{' 0' if version < str_to_tuple_version('1.13') else ''} replace")
-                server.wait_regex(".*: Changed the block at 0, 0, 0.*" if version > str_to_tuple_version("1.12.2") else ".*: Block placed.*", 5)
                 if gamemode != "creative":
                     server.send_command(f"gamemode creative {PLAYER_NAME}")
                     server.wait_regex(f".*? Set {PLAYER_NAME}'s game mode to.*", 5)
@@ -670,6 +735,8 @@ def collect_trajectories(server: Server, in_folder: str, out_folder: str, client
                 # Wait for a couple of ticks to make sure it's registered
                 # TODO: find a proper way to be sure?
                 time.sleep(0.1)
+                test_offset[2] += test_size[2] + SPACING[2]
+            test_offset[0] += max(test_size[0], header_size[0]) + SPACING[0]
         print("Done!")
         result_queue.put(True)
     except Exception as e:
@@ -726,7 +793,7 @@ def main(args):
 
     try:
         collect_result = Queue()
-        collect_thread = threading.Thread(target=collect_trajectories, args=(server, args.input, os.path.join(args.output, mc_version), client_folder, str_to_tuple_version(mc_version), collect_result), daemon=True)
+        collect_thread = threading.Thread(target=collect_trajectories, args=(server, args.input, os.path.join(args.output, mc_version), client_folder, str_to_tuple_version(mc_version), args.structures, collect_result), daemon=True)
         collect_thread.start()
         while collect_result.empty():
             # Client is still running
